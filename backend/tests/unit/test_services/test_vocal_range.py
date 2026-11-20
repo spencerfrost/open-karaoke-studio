@@ -42,8 +42,8 @@ def _track(notes: list[tuple[float, float, float]], seconds: float = 60.0, prob=
     return times, f0, voiced, probability
 
 
-def _decide(track, lead=((0.0, 12.0),), lyric_lines=None):
-    """The method on `track`; by default the lead sings its first 12 s."""
+def _decide(track, lead=((0.0, 30.0),), lyric_lines=None):
+    """The method on `track`; by default the lead sings its first 30 s."""
     times, f0, voiced, probability = track
     return child.decide_range(
         times, f0, voiced, probability, HOP, list(lead), lyric_lines
@@ -52,32 +52,35 @@ def _decide(track, lead=((0.0, 12.0),), lyric_lines=None):
 
 class TestDecideRange:
     def test_lowest_and_highest_held_notes(self):
-        # A3 (57) and E4 (64) held a second each, a passing D4 too short to count.
-        result = _decide(_track([(1, 2, 57), (3, 3.1, 62), (5, 6, 64)]))
+        # A3 (57) and E4 (64) held six seconds each, a passing D4 too short to count.
+        result = _decide(_track([(1, 7, 57), (8, 8.1, 62), (9, 15, 64)]))
 
         assert (result["low"], result["high"], result["label"]) == ("A3", "E4", None)
-        assert result["detail"]["method"] == "lyrics-v2"
-        assert result["detail"]["high_moments"][0]["start"] == pytest.approx(5, abs=HOP)
+        assert result["detail"]["method"] == "lyrics-v3"
+        assert result["detail"]["high_moments"][0]["start"] == pytest.approx(9, abs=HOP)
 
     def test_only_while_the_lead_sings(self):
         # The C6 at 30 s is outside the lead's intervals: backing bleed, say.
-        track = _track([(1, 2, 57), (5, 6, 64), (30, 31, 84)])
+        track = _track([(1, 7, 57), (8, 14, 64), (30, 31, 84)])
 
         result = _decide(track, lead=[(0.0, 20.0)])
 
         assert result["high"] == "E4"
 
     def test_only_while_a_lyric_line_is_on_screen(self):
-        track = _track([(1, 2, 57), (5, 6, 64), (15, 16, 69)])
+        track = _track([(1, 6, 57), (6.5, 12, 64), (15, 16, 69)])
 
-        result = _decide(track, lead=[(0.0, 20.0)], lyric_lines=[(0.0, 10.0)])
+        result = _decide(track, lead=[(0.0, 20.0)], lyric_lines=[(0.0, 13.0)])
 
         assert result["high"] == "E4"
         assert result["detail"]["gates"] == ["lead", "lyrics"]
 
     def test_a_top_note_an_octave_up_is_dropped(self):
         # Sung around A3–C4; pyin reads one held note at C5, an octave above.
-        track = _track([(1, 2, 57), (3, 4, 60), (4.2, 5, 72), (5.2, 6, 59)])
+        # The A3 at 20 s is more singing, too far away to be the C5's context.
+        track = _track(
+            [(1, 2, 57), (3, 4, 60), (4.2, 5, 72), (5.2, 6, 59), (20, 28, 57)]
+        )
 
         result = _decide(track)
 
@@ -95,6 +98,13 @@ class TestDecideRange:
         result = _decide(_track([(1, 2, 57), (3, 4, 64)]), lead=[(0.0, 5.0)])
 
         assert result["label"] == "no lead found"
+
+    def test_too_little_confident_pitch_is_no_range(self):
+        # Pitched often enough not to be rap, but pyin is sure of only 4 s of it.
+        result = _decide(_track([(1, 3, 57), (4, 6, 64)]), lead=[(0.0, 20.0)])
+
+        assert (result["low"], result["high"], result["label"]) == (None, None, None)
+        assert result["detail"]["confident_seconds"] == pytest.approx(4.0, abs=0.1)
 
     def test_one_note_is_no_range(self):
         result = _decide(_track([(1, 10, 57), (11, 20, 57)]), lead=[(0.0, 30.0)])
@@ -165,7 +175,7 @@ class TestDetectVocalRangeEndToEnd:
             detect_vocal_range(vocals, WHOLE_SONG, lambda _msg: None)
 
 
-REPLY = {"low": "G2", "high": "E5", "label": None, "detail": {"method": "lyrics-v2"}}
+REPLY = {"low": "G2", "high": "E5", "label": None, "detail": {"method": "lyrics-v3"}}
 
 
 class TestVocalRangeChildFailures:

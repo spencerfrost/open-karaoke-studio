@@ -207,7 +207,7 @@ endpoint goes through the same function, which keeps the API process responsive 
 timeout or an unreadable file raises, so the batch counts it as `error` and the endpoint answers
 `500`.
 
-**How the range is decided** (method `lyrics-v2`, picked by ear on the benchmark below). pyin's
+**How the range is decided** (method `lyrics-v3`, picked by ear on the benchmark below). pyin's
 pitch track of `vocals.mp3` is kept only where the [singing map](lyrics-system.md#singing-map-breaks-from-the-audio) says the lead
 sings and a synced-lyrics line is on screen (each line from its timestamp to the next, at most
 10 s; a song without synced lyrics skips this second gate). The kept frames join into held notes
@@ -215,7 +215,9 @@ sings and a synced-lyrics line is on screen (each line from its timestamp to the
 highest note held for 0.25 s in total, after dropping top notes that sit an octave above
 everything sung around them, which is pyin misreading the singer. Some songs get a label and no
 range: **rapped** when under 7% of the lead's singing is clearly pitched, **no lead found**
-under 10 s of lead singing, **one note** when both ends are the same note. On the 72 test songs
+under 10 s of lead singing, **one note** when both ends are the same note. A song whose kept
+frames add up to under 10 s gets no range and no label: pyin is rarely sure of shouted or
+heavily treated voices, and a range read from a few seconds is mostly wrong. On the 72 test songs
 checked by ear it picks the right note for 76% of range ends (today's earlier method: 46%); the
 known error left is held notes read an octave high.
 
@@ -223,7 +225,7 @@ known error left is held notes read an octave high.
 builds those inputs ([services/vocal_range.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/vocal_range.py)) and saves the
 answer: `vocal_range_low` and `vocal_range_high` (both null with no range) and
 `vocal_range_detail`, JSON with the method, the label, the moments that set each end, the
-pitched share and the md5 of the synced lyrics it read. A song with no singing map yet is
+pitched share, the seconds of confident pitch and the md5 of the synced lyrics it read. A song with no singing map yet is
 `waiting` and saves nothing. Because the range needs both the map and the lyrics, a new song's
 range is queued by `queue_vocal_range_if_ready`, which the singing map task and the lyrics
 alignment task each call when they finish: whichever finishes second queues it. It also queues a

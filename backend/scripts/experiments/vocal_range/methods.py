@@ -126,6 +126,9 @@ NO_LEAD_BELOW_SECONDS = 10.0
 # From the ear answers (2026-11-10): no cut separates rap cleanly; 0.07 called
 # two treated sung voices rapped and missed two raps.
 RAPPED_BELOW_SHARE_V2 = 0.07
+# lyrics-v3: under this much confident pitch inside the gates (s), no range.
+# Ranges read from less were right for 4 of 9 ends judged by ear (2026-11-19).
+MIN_CONFIDENT_SECONDS = 10.0
 # Octave context: a top note held an octave above the highest note sung within
 # CONTEXT_SECONDS of it, and well above their median, is pyin reading it an
 # octave up. By ear it caught 3 of 7 octave errors and none of 12 right tops.
@@ -265,6 +268,7 @@ def _notes_method(
     rapped_below: float = RAPPED_BELOW_SHARE,
     octave_context: bool = False,
     one_note_is_none: bool = False,
+    min_confident_seconds: float = 0.0,
 ) -> RangeResult:
     mask = confident_mask(contour, min_probability)
     detail: dict = {"min_probability": min_probability}
@@ -320,6 +324,8 @@ def _notes_method(
             return RangeResult(None, None, label="no lead found", detail=detail)
         if detail["pitched_share"] < rapped_below:
             return RangeResult(None, None, label="rapped", detail=detail)
+    if voiced_seconds < min_confident_seconds:
+        return RangeResult(None, None, detail=detail)
     if octave_context:
         # Context from every lead-singing note, not only the gated ones.
         around = confident_mask(contour, min_probability)
@@ -393,6 +399,22 @@ def lyrics_v2(contour: Contour, song: TestSong) -> RangeResult:
     )
 
 
+def lyrics_v3(contour: Contour, song: TestSong) -> RangeResult:
+    """lyrics-v2, with no range from under 10 s of confident pitch."""
+    return _notes_method(
+        contour,
+        song,
+        gate_lead=True,
+        gate_lyrics=True,
+        cleanup=False,
+        labels=True,
+        rapped_below=RAPPED_BELOW_SHARE_V2,
+        octave_context=True,
+        one_note_is_none=True,
+        min_confident_seconds=MIN_CONFIDENT_SECONDS,
+    )
+
+
 Method = Callable[[Contour, TestSong], RangeResult]
 
 # name -> (contour setting, function)
@@ -402,6 +424,7 @@ METHODS: dict[str, tuple[str, Method]] = {
     "notes+lead": ("pyin", notes_lead),
     "notes+lyrics": ("pyin", notes_lyrics),
     "lyrics-v2": ("pyin", lyrics_v2),
+    "lyrics-v3": ("pyin", lyrics_v3),
     "notes+lead+octave": ("pyin", notes_lead_octave),
     "notes+lead+loose": ("pyin", notes_lead_loose),
     "notes+lead+labels": ("pyin", notes_lead_labels),

@@ -12,14 +12,16 @@ scripts/experiments/vocal_range/): pyin's pitch track, kept only where the
 singing map says the lead sings and a lyric line is on screen, joined into
 held notes. The range runs from the lowest to the highest note held for a
 quarter second in total, after dropping top notes pyin reads an octave up. A
-lead that's rarely pitched is "rapped" and gets no range.
+lead that's rarely pitched is "rapped" and gets no range, and so does a lead
+pyin is sure of for under ten seconds: a range read from that little is
+mostly wrong.
 
 Usage: python vocal_range_child.py <vocals file>, with the song's context on
 stdin as JSON: {"lead": [[start, end], ...], "lyric_lines": [[start, end], ...]
 or null}. Prints one JSON object on stdout: {"low": "G2", "high": "E5",
 "label": null, "detail": {...}}. With no range, low and high are null and
-label says why ("rapped", "no lead found", "one note"), or is null when no
-note was held long enough.
+label says why ("rapped", "no lead found", "one note"), or is null when pyin
+is sure of too little of the lead or no note was held long enough.
 """
 
 import json
@@ -30,7 +32,7 @@ from typing import Optional
 import librosa
 import numpy as np
 
-METHOD = "lyrics-v2"
+METHOD = "lyrics-v3"
 SAMPLE_RATE = 22050
 HOP_LENGTH = 512
 # Below a bass singer's lowest note and above a soprano's highest.
@@ -55,6 +57,10 @@ PITCHED_PROBABILITY = 0.5
 RAPPED_BELOW_SHARE = 0.07
 # Less lead singing than this (s): the lead stem holds no singer to measure.
 NO_LEAD_BELOW_SECONDS = 10.0
+# Less confident pitch than this (s), inside the gates: too little to read a
+# range from. On the test songs, ranges read from under 10 s were right for 4 of
+# 9 ends judged by ear; from 10 s up, for most.
+MIN_CONFIDENT_SECONDS = 10.0
 
 # Octave context: a top note held an octave above the highest note sung within
 # CONTEXT_SECONDS of it, and well above their median, is pyin reading it an
@@ -197,6 +203,7 @@ def decide_range(
         gates.append("lyrics")
 
     notes = join_notes(times[mask], midi_all[mask], hop)
+    confident_seconds = float(mask.sum() * hop)
     lead_seconds = sum(b - a for a, b in lead)
     pitched = in_lead & voiced & (voiced_prob > PITCHED_PROBABILITY)
     # Rounded before the rapped test, as the benchmark that set the cut did.
@@ -208,6 +215,7 @@ def decide_range(
         "gates": gates,
         "lead_seconds": round(lead_seconds, 1),
         "pitched_share": pitched_share,
+        "confident_seconds": round(confident_seconds, 1),
         "notes": len(notes),
     }
 
@@ -218,6 +226,8 @@ def decide_range(
         return no_range("no lead found")
     if pitched_share < RAPPED_BELOW_SHARE:
         return no_range("rapped")
+    if confident_seconds < MIN_CONFIDENT_SECONDS:
+        return no_range(None)
 
     # Context from every lead-singing note, not only those inside lyric lines.
     around = confident & in_lead

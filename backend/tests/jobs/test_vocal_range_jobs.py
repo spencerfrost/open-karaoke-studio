@@ -29,7 +29,7 @@ def _add_vocals(library, song_id=SONG_ID):
 def _range(
     low: Optional[str] = "G2", high: Optional[str] = "E5", label: Optional[str] = None
 ):
-    detail = {"method": "lyrics-v2", "gates": ["lead"], "pitched_share": 0.4}
+    detail = {"method": "lyrics-v3", "gates": ["lead"], "pitched_share": 0.4}
     return {"low": low, "high": high, "label": label, "detail": detail}
 
 
@@ -60,7 +60,7 @@ class TestDetectAndStoreVocalRange:
         assert (saved.vocal_range_low, saved.vocal_range_high) == ("G2", "E5")
         assert saved.vocal_range_version == VOCAL_RANGE_VERSION
         detail = json.loads(saved.vocal_range_detail)
-        assert detail["method"] == "lyrics-v2"
+        assert detail["method"] == "lyrics-v3"
         assert detail["label"] is None
         assert detail["lyrics_md5"] == lyrics_md5(LRC)
 
