@@ -140,6 +140,8 @@ services:
 
   # Frontend Production Server (Nginx)
   frontend:
+    # Named so `docker-prod.sh rollback` can tag the version it replaces
+    image: open-karaoke-studio-frontend
     build:
       context: ./frontend
       dockerfile: Dockerfile

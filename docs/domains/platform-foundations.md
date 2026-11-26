@@ -471,6 +471,32 @@ says so and
 shows a "Reconnecting…" pill at the top of every page, after 1.5 s so a quick reconnect shows
 nothing.
 
+### Deploy and rollback
+
+[`scripts/docker-prod.sh`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/scripts/docker-prod.sh)
+`update` builds while the old containers keep serving, swaps in the API and web, waits for the
+API's health check, then swaps Celery, whose workers finish their running task first.
+
+```mermaid
+flowchart LR
+    Build["build<br/><i>old containers still serving</i>"] --> Tag["running images →<br/>:previous"]
+    Tag --> Web["api + frontend<br/><i>~5 s gap, taps retry</i>"]
+    Web --> Celery["celery<br/><i>after its current task</i>"]
+    Roll["rollback"] -- ":previous → :latest,<br/>no build" --> Web
+```
+
+`update` tags the backend and frontend images it replaces as `:previous`, both together, and only
+when the build changed one of them. `rollback` points `:latest` back at `:previous` and does the
+same swap, with no build.
+
+A rollback doesn't undo migrations. The older image starts on the newer schema:
+[`entrypoint.sh`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/entrypoint.sh)
+runs
+[`scripts/db_ahead_of_code.py`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/scripts/db_ahead_of_code.py)
+first, and when the database is at a revision the image doesn't know, it starts without running
+`alembic upgrade`. Old code runs on the newer schema because migrations add only nullable or
+defaulted columns.
+
 ## Settings
 
 `/settings` is any signed-in account's page. Top to bottom:
