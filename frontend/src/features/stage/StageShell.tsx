@@ -53,6 +53,7 @@ import HandoffScreen from "./screens/HandoffScreen";
 import OpenYourPhonePrompt from "./components/OpenYourPhonePrompt";
 import { GuidedTour } from "@/features/tour";
 import { findTurnItem } from "./turnItem";
+import { useStageKeys } from "./keys/useStageKeys";
 
 interface StageShellProps {
   songId: string;
@@ -279,6 +280,11 @@ const StageShell: React.FC<StageShellProps> = ({
 
   // Stable so the memoized select screen is not re-rendered by an inline arrow.
   const handleExitStage = useCallback(() => setIsExitPromptOpen(true), []);
+
+  // Full screen is the one key every screen shares. It runs off a real key
+  // press, which carries the user activation requestFullscreen() demands, and
+  // needs no song loaded: hiding the browser chrome is useful either way.
+  useStageKeys(true, { fullscreen: ui.toggleFullscreen });
 
   const handleLeaveStage = useCallback(() => {
     if (ui.isFullscreen) ui.toggleFullscreen();

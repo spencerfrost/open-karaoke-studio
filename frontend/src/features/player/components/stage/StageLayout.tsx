@@ -98,7 +98,6 @@ const StageLayout: React.FC<StageLayoutProps> = ({
   }, []);
 
   useStageKeyboard({
-    onToggleFullscreen: ui.toggleFullscreen,
     onOpenLibrary: openLibrary,
     onFixCurrentLine: isHost ? fixCurrentLine : undefined,
     enabled: keyboardEnabled,

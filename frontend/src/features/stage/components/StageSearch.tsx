@@ -16,6 +16,7 @@ import LibrarySearchInput from "@/features/library/components/LibrarySearchInput
 import SongResultsSection from "@/features/library/components/SongResultsSection";
 import type { Song } from "@/types/Song";
 import { useStageShell } from "../StageShellContext";
+import { useStageKeys } from "../keys/useStageKeys";
 import type { WheelFocusRequest } from "../wheel/useSongWheel";
 
 /** Artists shown above the songs; past this the song results matter more. */
@@ -44,21 +45,9 @@ const StageSearch: React.FC<StageSearchProps> = ({
     inputWrapRef.current?.querySelector("input")?.focus();
   }, []);
 
-  // Escape leaves search from the field. Backspace does too once the field is
-  // not focused, so the wheel's Back key still works here.
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const t = e.target instanceof HTMLElement ? e.target : null;
-      if (t?.closest("[role='dialog']")) return;
-      const inField = t?.tagName === "INPUT";
-      if (e.key === "Escape" || (e.key === "Backspace" && !inField)) {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  // Back leaves search: Escape from the field, and Backspace too once the
+  // field isn't focused (in it, Backspace deletes).
+  useStageKeys(true, { back: onClose });
 
   const trimmed = term.trim();
   const { useSongs: useSongsQuery } = useSongs();

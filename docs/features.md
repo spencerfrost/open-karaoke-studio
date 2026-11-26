@@ -317,7 +317,7 @@ the show.
   line appear along the bottom. A click, a key or deliberate mouse movement brings them back.
   They collapse again after 4 seconds of no activity
 - **Keys:** Space/Enter play-pause · ↑↓ vocal volume · ←→ lyrics timing ±100 ms · F fullscreen ·
-  L songbook · E fix the line being sung
+  L songbook · E fix the line being sung. All remappable (see [Stage Keys](#stage-keys))
 - **Scales to the screen:** the whole stage is sized from the viewport, so it keeps its
   proportions on any TV
 
@@ -330,6 +330,33 @@ the show.
 - [useStageKeyboard.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/player/components/stage/useStageKeyboard.ts) - Keys
 
 **Known Limitations:** None
+
+---
+
+### Stage Keys
+**As the host, I want to drive the TV from a numpad** so the keyboard can stay off the coffee
+table.
+
+**Features:**
+- A **Stage keys** card in Settings lists every stage action (Up, Down, Left, Right, OK, Back,
+  Play / pause, Songbook, Full screen, Fix this line) with its keys
+- **Add key**, then press the key you want. A numpad key works with NumLock on or off
+- An action can have several keys. A key already used elsewhere asks before it moves
+- Every action keeps at least one key, Escape is always Back, and **Reset to defaults** puts
+  the usual keys back
+- Saved on this device only, so the TV keeps its numpad mapping and other screens keep theirs
+- The keys behave the same on every stage screen: typing in a field, an open dialog or a slider
+  keeps its keys, and a held key doesn't repeat into the next screen
+
+**Status:** ✅ Working
+
+**Key Files:**
+- [stageKeys.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/keys/stageKeys.ts) - The default table and the one guard
+- [useStageKeys.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/keys/useStageKeys.ts) - The one listener every screen uses
+- [StageKeysCard.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/keys/StageKeysCard.tsx) - The settings card
+
+**Known Limitations:**
+- No numpad keys by default: the host binds theirs
 
 ---
 

@@ -77,8 +77,8 @@ control that sends messages over the session WebSocket. The audio lives in the T
 | Area | Files |
 |---|---|
 | Page | [pages/Stage.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/pages/Stage.tsx), [pages/PerformanceControlsPage.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/pages/PerformanceControlsPage.tsx) |
-| Shell and screens | [features/stage/](https://github.com/spencerfrost/open-karaoke-studio/tree/master/frontend/src/features/stage): `StageShell`, `StageShellContext`, `ExitStagePrompt`, `screens/` (Create, Select, Confirm, Add, Handoff), `wheel/`, `components/` (RosterPicker, StageNowPlaying, StageSearch) |
-| Performance screen | [features/player/components/stage/](https://github.com/spencerfrost/open-karaoke-studio/tree/master/frontend/src/features/player/components/stage): `StageLayout`, `StageTransport`, `StageQueueRail`, `StageJoinCode`, `StageAmbientBar`, `StageRailIcons`, and the hooks `useStageRails`, `useStageKeyboard`, `useStageRootScale` |
+| Shell and screens | [features/stage/](https://github.com/spencerfrost/open-karaoke-studio/tree/master/frontend/src/features/stage): `StageShell`, `StageShellContext`, `ExitStagePrompt`, `screens/` (Create, Select, Confirm, Add, Handoff), `wheel/`, `keys/` (the stage key table and its one listener), `components/` (RosterPicker, StageNowPlaying, StageSearch) |
+| Performance screen | [features/player/components/stage/](https://github.com/spencerfrost/open-karaoke-studio/tree/master/frontend/src/features/player/components/stage): `StageLayout`, `StageTransport`, `StageQueueRail`, `StageJoinCode`, `StageAmbientBar`, `StageRailIcons`, and the hooks `useStageRails`, `useStageKeyboard` (the performance screen's stage keys), `useStageRootScale` |
 | Player | [features/player/components/KaraokePlayer.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/player/components/KaraokePlayer.tsx), [hooks/useKaraokePlayer.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/player/hooks/useKaraokePlayer.ts), `usePlayerUI` (fullscreen), `useSongSuggestions` |
 | Controls | TV rail: [features/performance/controls/](https://github.com/spencerfrost/open-karaoke-studio/tree/master/frontend/src/features/performance/controls) (`ControlsStrip`, `MixCard`, `VocalFader`, `LyricsControlsCard` and its rows, `MoreControlsSheet`). Phone: [PerformanceControlsPanel.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/performance/components/PerformanceControlsPanel.tsx) and [components/phone/](https://github.com/spencerfrost/open-karaoke-studio/tree/master/frontend/src/features/performance/components/phone). Shared: `features/performance/hooks/` (`useLyricsFixes`, `useBackingTrackAvailable`, `usePerformanceControlsLogic`) |
 | Guided tour | [features/tour/](https://github.com/spencerfrost/open-karaoke-studio/tree/master/frontend/src/features/tour), [stores/tourStore.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/tourStore.ts) |
@@ -274,18 +274,39 @@ on a fixed 1600×900 frame and scales that to fit.
 
 ### Keys
 
-Four separate window `keydown` listeners, each live only while its screen is up:
+Screens bind named actions, never keys. [`stageKeys`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/keys/stageKeys.ts) holds the table
+from action to physical keys (`e.code`, so a numpad keeps working when NumLock changes) and the
+one guard that decides whether a key press is the stage's.
+[`useStageKeys(active, handlers)`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/keys/useStageKeys.ts) is the only window listener:
+each screen calls it with what each action does there, and `active: false` removes the listener,
+so two screens never handle one press.
 
-| Screen | Hook | Keys |
-|---|---|---|
-| Performance | [`useStageKeyboard`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/player/components/stage/useStageKeyboard.ts) | Space/Enter play-pause · ↑↓ vocal volume ±10% · ←→ lyrics offset ±100 ms · F fullscreen (on every screen) · L songbook · E fix the line being sung (hosts) |
-| Song select | `useWheelKeys` | ↑↓ move (with its own hold-to-accelerate, up to 36 rows/s) · ←→ turn the wheel · Enter pick · Back · L leave |
-| Confirm | inline in `SongConfirmScreen` | ↑↓ singer · ←→ "Sing it now" / "Add to queue" · Enter · Back |
-| Handoff | inline in `HandoffScreen` | Enter play their song (or open the songbook) · Back/L songbook |
+| Action | Default keys | Performance | Song select | Confirm | Handoff | Search |
+|---|---|---|---|---|---|---|
+| Up / Down | ↑ ↓ | vocal volume ±10% | move (own hold-to-accelerate, up to 36 rows/s) | singer | | |
+| Left / Right | ← → | lyrics offset ±100 ms | turn the wheel | "Sing it now" / "Add to queue" | | |
+| OK | Enter, Numpad Enter | play / pause | pick | do it | play their song, or the songbook | |
+| Back | Escape, Backspace | | back | back | songbook ("Never mind" while adding a performer) | close search |
+| Play / pause | Space | play / pause | | | | |
+| Songbook | L | open the songbook | leave song select | | songbook | |
+| Full screen | F | toggled by the shell on every screen | | | | |
+| Fix this line | E | edit the line being sung (hosts) | | | | |
 
-All of them skip text fields, open dialogs and sliders, and ignore held-key repeats on Enter so
-the press that started one song can't start or pause the next. Escape isn't bound on the
-performance screen because the browser uses it to leave fullscreen.
+The guard is the same on every screen: Ctrl/Alt/Cmd combos are never stage keys, a text field
+only gives up Escape (as Back), dialogs and sliders keep their keys, and a focused button, link or
+`role=button` keeps Enter. Held keys don't repeat unless the handler asks: the vocal, offset and
+singer arrows do, and nothing else, so the OK that started one song can't start or pause the next.
+Escape stays Back on every table, which also means the performance screen never binds it: the
+browser leaves full screen on Escape and the page can't stop that.
+
+**Remapping.** The Settings page's "Stage keys" card
+([`StageKeysCard`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/keys/StageKeysCard.tsx)) remaps the table for this device: Add key,
+then press the key. The mapping lives in
+[`useStageKeysStore`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/keys/useStageKeysStore.ts), persisted in the browser on its own
+(so "Reset all settings" doesn't touch it), saving only the actions that differ from the defaults.
+A key belongs to one action (pressing one another action has offers to move it), every action
+keeps at least one key, Escape, Tab, NumLock and bare modifiers can't be bound, and "Reset to
+defaults" is always a click away. While the card waits for a key press the stage acts on none.
 
 ## The audio engine
 

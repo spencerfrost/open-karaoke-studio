@@ -9,7 +9,7 @@
  * The name grid itself lives in RosterPicker.
  */
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { toast } from "sonner";
 import { ChevronLeft, ListPlus, Mic } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,7 @@ import RosterPicker from "../components/RosterPicker";
 import { useDefaultSinger } from "../hooks/useDefaultSinger";
 import StageNowPlaying from "../components/StageNowPlaying";
 import { useStageShell } from "../StageShellContext";
+import { useStageKeys } from "../keys/useStageKeys";
 
 interface SongConfirmScreenProps {
   song: Song;
@@ -73,58 +74,25 @@ const SongConfirmScreen: React.FC<SongConfirmScreenProps> = ({
   const [choice, setChoice] = useState<"sing" | "queue">(
     isReady ? "sing" : "queue",
   );
-  const keys = useRef({ handleSingNow, handleQueue, roster, singer, isReady });
-  keys.current = { handleSingNow, handleQueue, roster, singer, isReady };
-  const choiceRef = useRef(choice);
-  choiceRef.current = choice;
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const t = e.target instanceof HTMLElement ? e.target : null;
-      // The "Someone else" field is typing, not navigating.
-      if (t && ["INPUT", "TEXTAREA"].includes(t.tagName)) {
-        if (e.key === "Escape") shell?.back();
-        return;
-      }
-      if (t?.closest("[role='dialog']")) return;
-      const k = keys.current;
-      switch (e.key) {
-        case "ArrowLeft":
-        case "ArrowRight":
-          e.preventDefault();
-          if (e.key === "ArrowLeft" && k.isReady) setChoice("sing");
-          if (e.key === "ArrowRight") setChoice("queue");
-          return;
-        case "ArrowUp":
-        case "ArrowDown": {
-          e.preventDefault();
-          if (k.roster.length === 0) return;
-          const i = k.roster.findIndex((p) => p.name === k.singer);
-          const dir = e.key === "ArrowUp" ? -1 : 1;
-          const next = (i + dir + k.roster.length) % k.roster.length;
-          setSinger(k.roster[i === -1 ? 0 : next].name);
-          setShowOther(false);
-          return;
-        }
-        case "Enter":
-          // A button the mouse just clicked keeps Enter for itself.
-          if (t?.closest("button")) return;
-          e.preventDefault();
-          if (e.repeat) return;
-          if (choiceRef.current === "sing") k.handleSingNow();
-          else k.handleQueue();
-          return;
-        case "Backspace":
-        case "Escape":
-          e.preventDefault();
-          shell?.back();
-          return;
-        default:
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [shell, setSinger]);
+  const moveSinger = (dir: -1 | 1) => {
+    if (roster.length === 0) return;
+    const i = roster.findIndex((p) => p.name === singer);
+    const next = (i + dir + roster.length) % roster.length;
+    setSinger(roster[i === -1 ? 0 : next].name);
+    setShowOther(false);
+  };
+  // Typing in the "Someone else" field, only Escape reaches these (as Back).
+  useStageKeys(true, {
+    up: { press: () => moveSinger(-1), repeat: true },
+    down: { press: () => moveSinger(1), repeat: true },
+    left: () => {
+      if (isReady) setChoice("sing");
+    },
+    right: () => setChoice("queue"),
+    enter: () => (choice === "sing" ? handleSingNow() : handleQueue()),
+    back: () => shell?.back(),
+  });
+
   const chosenRing =
     "ring-4 ring-selected ring-offset-2 ring-offset-background";
 

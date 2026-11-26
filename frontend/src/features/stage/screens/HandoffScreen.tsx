@@ -29,13 +29,7 @@
  * hasn't picked one yet.
  */
 
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   BookOpen,
   Music,
@@ -73,6 +67,7 @@ import {
 import LyricsFeedbackRow from "../components/LyricsFeedbackRow";
 import { useStageShell } from "../StageShellContext";
 import { findTurnItem } from "../turnItem";
+import { useStageKeys } from "../keys/useStageKeys";
 import { singerSwatchKey, swatchText, swatchTile } from "@/lib/swatch";
 import { SingerDot } from "@/components/session/SingerDot";
 
@@ -184,59 +179,27 @@ const HandoffScreen: React.FC<HandoffScreenProps> = ({
     );
   }, [removePerformer, restorePerformer, turn, onTurnError]);
 
-  // Keys, bound on the window like the confirm screen's, so nobody has to
-  // reach for the mouse between songs:
-  //   Enter      play their song, or open the library when they have none
-  //   Back / L   the library
-  // While "Add performer" is open, Back means "Never mind" and Enter belongs
-  // to its form.
-  const keys = useRef({ hasSong, isAdding, handleAdvance });
-  keys.current = { hasSong, isAdding, handleAdvance };
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const t = e.target instanceof HTMLElement ? e.target : null;
-      const k = keys.current;
-      // The name field is typing, not navigating.
-      if (
-        t &&
-        (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) ||
-          t.isContentEditable)
-      ) {
-        if (e.key === "Escape" && k.isAdding) setIsAdding(false);
-        return;
-      }
-      if (t?.closest("[role='dialog'], [role='slider']")) return;
-
-      if (e.key === "Escape" || e.key === "Backspace") {
-        e.preventDefault();
-        if (e.repeat) return;
-        if (k.isAdding) setIsAdding(false);
-        else shell?.openSelect();
-        return;
-      }
-      if (k.isAdding) return;
-
-      if (e.code === "KeyL") {
-        e.preventDefault();
-        if (e.repeat) return;
-        shell?.openSelect();
-        return;
-      }
-      if (e.key === "Enter") {
-        // A button the mouse just clicked keeps Enter for itself.
-        if (t?.closest("button, a, [role='button']")) return;
-        e.preventDefault();
-        // The Enter that started the last song, still held, must not start
-        // this one.
-        if (e.repeat) return;
-        if (k.hasSong) k.handleAdvance();
-        else shell?.openSelect();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [shell]);
+  // Keys, so nobody has to reach for the mouse between songs:
+  //   OK          play their song, or open the songbook when they have none
+  //   Back / L    the songbook
+  // While "Add performer" is open, Back means "Never mind" and OK belongs to
+  // its form. Held keys don't repeat: the OK that started the last song,
+  // still held, must not start this one.
+  useStageKeys(true, {
+    enter: () => {
+      if (isAdding) return false;
+      if (hasSong) handleAdvance();
+      else shell?.openSelect();
+    },
+    back: () => {
+      if (isAdding) setIsAdding(false);
+      else shell?.openSelect();
+    },
+    songbook: () => {
+      if (isAdding) return false;
+      shell?.openSelect();
+    },
+  });
 
   const { suggestions, isLoading: suggestionsLoading } = useSongSuggestions(
     current?.song ? { currentSong: current.song, limit: 4 } : null,
