@@ -8,12 +8,14 @@ for the same person in the same session.
 """
 
 import logging
-from typing import NamedTuple, Optional
+from datetime import datetime
+from typing import List, NamedTuple, Optional
 
-from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session, subqueryload
 
-from app.db.models import SessionPerformer
+from app.db.models import DbSong, PerformanceHistory, SessionPerformer
+from app.db.models.song import in_songbook
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +23,12 @@ logger = logging.getLogger(__name__)
 class ResolvedPerformer(NamedTuple):
     performer: SessionPerformer
     created: bool
+
+
+class SungSong(NamedTuple):
+    song: DbSong
+    times_sung: int
+    last_sung_at: datetime
 
 
 def next_seat(db: Session, session_id: str) -> int:
@@ -112,3 +120,48 @@ def resolve_or_create_performer_verbose(
         seat,
     )
     return ResolvedPerformer(performer, created=True)
+
+
+def singer_history(db: Session, performer: SessionPerformer) -> List[SungSong]:
+    """Every song this person has sung, across all nights, newest first.
+
+    History rows are matched by name the same way the roster matches
+    (`lower(trim(name))`), so the same name on a later night finds the earlier
+    nights' songs. A row whose `user_id` is the performer's also counts, once
+    roster entries are linked to accounts. Deleted songs (song_id SET NULL) and
+    failed ones, which can't be sung again, are left out.
+    """
+    matches = (
+        func.lower(func.trim(PerformanceHistory.singer_name))
+        == performer.normalized_name
+    )
+    if performer.user_id is not None:
+        matches = or_(matches, PerformanceHistory.user_id == performer.user_id)
+
+    last_sung = func.max(PerformanceHistory.performed_at)
+    counts = (
+        db.query(
+            PerformanceHistory.song_id,
+            func.count(PerformanceHistory.id),
+            last_sung,
+        )
+        .filter(matches, PerformanceHistory.song_id.isnot(None))
+        .group_by(PerformanceHistory.song_id)
+        .order_by(last_sung.desc())
+        .all()
+    )
+    if not counts:
+        return []
+
+    songs = {
+        song.id: song
+        for song in db.query(DbSong)
+        .options(subqueryload(DbSong.album_rel))
+        .filter(DbSong.id.in_([song_id for song_id, _, _ in counts]), in_songbook())
+        .all()
+    }
+    return [
+        SungSong(songs[song_id], times, last)
+        for song_id, times, last in counts
+        if song_id in songs
+    ]

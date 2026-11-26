@@ -11,7 +11,7 @@ This module provides REST API endpoints for session management:
 
 import logging
 import uuid
-from datetime import timedelta
+from datetime import timedelta, timezone
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -29,11 +29,13 @@ from app.api.dependencies import (
 )
 from app.db.models import KaraokeSession, SessionDevice, SessionPerformer, User
 from app.limiter import limiter
+from app.schemas import SongResponse
 from app.services import turn_service
 from app.services.demo_service import DEMO_SESSION_ENDED_DETAIL, is_demo_session
 from app.services.roster_service import (
     resolve_or_create_performer,
     resolve_or_create_performer_verbose,
+    singer_history,
 )
 from app.services.session_service import deactivate_session
 from app.services.turn_service import compute_turn
@@ -170,6 +172,14 @@ class PerformerResponse(BaseModel):
     name: str
     seat: int
     is_active: bool
+
+
+class SungSongResponse(BaseModel):
+    """One song from a performer's history, with how often and when last."""
+
+    song: SongResponse
+    times_sung: int
+    last_sung_at: str
 
 
 class PerformerCreateRequest(BaseModel):
@@ -1175,6 +1185,43 @@ async def add_performer(
         seat=performer.seat,
         is_active=performer.is_active,
     )
+
+
+@router.get(
+    "/{session_id}/performers/{performer_id}/history",
+    response_model=List[SungSongResponse],
+)
+def get_performer_history(
+    performer_id: int,
+    session_id: str = Depends(require_roster_access),
+    db: Session = Depends(get_db),
+):
+    """The songs this performer has sung on any night, matched by name -
+    what a phone shows as "Songs you've sung".
+
+    Anyone in the session may read anyone's: the room is friends, the same
+    call the turn actions make.
+    """
+    performer = (
+        db.query(SessionPerformer)
+        .filter(
+            SessionPerformer.id == performer_id,
+            SessionPerformer.session_id == session_id,
+        )
+        .first()
+    )
+    if not performer:
+        raise HTTPException(status_code=404, detail="Performer not found")
+
+    return [
+        SungSongResponse(
+            song=SongResponse.model_validate(sung.song.to_dict()),
+            times_sung=sung.times_sung,
+            # Stored as naive UTC; say so, or a browser reads it as local time.
+            last_sung_at=sung.last_sung_at.replace(tzinfo=timezone.utc).isoformat(),
+        )
+        for sung in singer_history(db, performer)
+    ]
 
 
 # ============================================================================

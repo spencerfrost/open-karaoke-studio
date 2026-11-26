@@ -29,8 +29,10 @@ How it works: [Song & Library Metadata](/domains/song-library).
 **Features:**
 - **Phones and desktop (`/`):**
   - Search across title, artist, album and show name with live filtering
-  - Two tabs when not searching: **Recently Added** (up to 48 songs) and **Recently Sang**
-    (performance history, newest first)
+  - Two tabs when not searching: **Recently Added** (up to 48 songs) and a history tab. A host
+    gets **Recently Sang** (everyone's performances, newest first). A guest who joined under a
+    name gets **Songs You've Sung**: every song sung under that name on any night, with how many
+    times and when last. Tapping one opens it to add to the queue again
   - Artist accordion with an A–Z index bar and infinite scroll. Shows (musicals) are listed
     alongside artists
   - Featured artists appear under their own name too
@@ -47,6 +49,7 @@ How it works: [Song & Library Metadata](/domains/song-library).
 - [ArtistAccordion.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/library/components/ArtistAccordion.tsx) - Artist browsing
 - [RecentlyAddedSongs.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/library/components/RecentlyAddedSongs/RecentlyAddedSongs.tsx) - Recently added
 - [RecentlySang.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/library/components/RecentlySang/RecentlySang.tsx) - Recently sang
+- [SongsYouveSung.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/library/components/SongsYouveSung/SongsYouveSung.tsx) - Songs you've sung
 
 **Known Limitations:**
 - Search matches the raw artist string, while the artist list uses the artist credits, so the two

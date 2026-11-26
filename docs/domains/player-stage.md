@@ -804,7 +804,17 @@ song.
 
 [`GET /api/performance-history`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/performance_history.py) is a host-only,
 paginated list of every song performed, newest first, across all sessions. The library's
-`RecentlySang` section reads it through `usePerformanceHistory`.
+`RecentlySang` section reads it through `usePerformanceHistory`, and only a host sees that tab.
+
+A guest's phone shows **Songs You've Sung** in its place: `SongsYouveSung` finds the phone's own
+roster entry by name (`useMyPerformer`) and reads
+`GET /api/sessions/{id}/performers/{pid}/history` through `useSingerHistory`.
+`roster_service.singer_history` matches history rows on `lower(trim(singer_name))` against the
+performer's normalized name, across every session, or on `user_id` when the roster entry has one.
+It groups by song (times sung, last sung), newest first, and leaves out deleted and failed songs.
+A name is the whole identity, so two people who use the same name share a list, and one person who
+spells it two ways has two. Tapping a row opens the same `PerformerSongDrawer` a library card
+opens, where Add to Queue queues it again.
 
 Nothing in this slice writes to it. A row is written in `POST /api/karaoke-queue/{id}/play`, when
 the *previous* current song is replaced. So:
@@ -865,6 +875,7 @@ stage starts songs by itself, so the panel keeps these small.
 | [websocketSync.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/shared/websocketSync.test.ts) | A local change wins over stale broadcasts for the debounce window |
 | [tourSteps.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/tour/tourSteps.test.ts) | The whole guided tour, driven through its signals |
 | `backend/tests/api/test_performance_history.py` | The history endpoint |
+| `backend/tests/api/test_singer_history.py` | One performer's history: name match across nights, account match, deleted and failed songs, access |
 
 Not covered: `StageShell`'s screen transitions, the handoff screen, `usePlaybackStateStore`'s
 time keeping and end detection, `updateFromWebSocket`, the phone page.

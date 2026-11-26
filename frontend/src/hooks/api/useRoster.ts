@@ -5,7 +5,9 @@ import { useEffect } from "react";
 import { useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
 import { sessionWebSocketService } from "@/services/sessionWebSocketService";
 import { useApiMutation, useApiQuery } from "./useApi";
-import type { SessionPerformer } from "@/types/SessionPerformer";
+import type { SessionPerformer, SungSong } from "@/types/SessionPerformer";
+import { useAccess } from "@/hooks/useAccess";
+import { useSessionStore } from "@/stores/sessionStore";
 
 type RosterQueryOptions = Omit<
   UseQueryOptions<
@@ -52,5 +54,39 @@ export function useAddPerformer(sessionCode?: string) {
   return useApiMutation<SessionPerformer, { name: string }>(
     `sessions/${sessionCode}/performers`,
     "post",
+  );
+}
+
+/**
+ * Hook: This phone's own roster entry - the one under the name it queues as.
+ * Names match the way the server matches them, `lower(trim(name))`.
+ * `performer` is null while the roster loads, and when nobody by that name
+ * is on it.
+ */
+export function useMyPerformer(): {
+  performer: SessionPerformer | null;
+  isLoading: boolean;
+} {
+  const sessionId = useSessionStore((state) => state.sessionId);
+  const { singerName } = useAccess();
+  const normalized = singerName?.trim().toLowerCase();
+  const roster = useRoster(normalized ? (sessionId ?? undefined) : undefined);
+
+  const performer =
+    (normalized &&
+      roster.data?.find((p) => p.name.trim().toLowerCase() === normalized)) ||
+    null;
+  return { performer, isLoading: roster.isLoading };
+}
+
+/**
+ * Hook: The songs a performer has sung on any night, newest first - matched
+ * by name on the server, so last month's "Sam" is tonight's "sam".
+ */
+export function useSingerHistory(sessionCode?: string, performerId?: number) {
+  return useApiQuery<SungSong[], ["singer-history", string, number]>(
+    ["singer-history", sessionCode || "", performerId ?? 0],
+    `sessions/${sessionCode}/performers/${performerId}/history`,
+    { enabled: Boolean(sessionCode) && performerId !== undefined },
   );
 }

@@ -299,6 +299,7 @@ account, and any other session's device, gets one 403 whether the session exists
 | Read queue, add a song | `GET`/`POST /api/karaoke-queue` (`require_queue_access`) | In the session |
 | Load a song (`/play`), remove, bump, reorder, skip current | `/api/karaoke-queue/...` (`require_session_owner`) | Session owner (or admin) |
 | Read roster, add a name | `GET`/`POST /{id}/performers` (`require_roster_access`) | In the session |
+| Read a performer's history | `GET /{id}/performers/{pid}/history` (`require_roster_access`) | In the session, for anyone on the roster: the room is friends |
 | Skip turn, add performer at turn, remove from rotation, undo | `/{id}/turn/*`, `/{id}/performers/{pid}/remove`, `/restore` | In the session. Deliberately not host-only: guests run the handoff screen at the TV between songs |
 | Switch queue order mode | `PATCH /{id}/queue-order-mode` | Owner (or admin) |
 | End session | `DELETE /{id}` | Owner |

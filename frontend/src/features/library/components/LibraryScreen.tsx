@@ -14,6 +14,8 @@ import SongResultsSection from "./SongResultsSection";
 import ArtistResultsSection from "./ArtistResultsSection";
 import RecentlyAddedSongs from "./RecentlyAddedSongs/RecentlyAddedSongs";
 import RecentlySang from "./RecentlySang/RecentlySang";
+import SongsYouveSung from "./SongsYouveSung/SongsYouveSung";
+import { useAccess } from "@/hooks/useAccess";
 
 interface LibraryScreenProps {
   /** Artist to auto-expand on arrival, from a deep link or the stage's player. */
@@ -27,6 +29,14 @@ const LibraryScreen: React.FC<LibraryScreenProps> = ({
   searchPlaceholder = "Search songs and artists...",
 }) => {
   const [searchTerm, setSearchTerm] = useState("");
+  const access = useAccess();
+  // Everyone's history is host-only. A guest who joined under a name sees
+  // their own instead; a shared host device has no one person to show.
+  const showOwnHistory =
+    access.inSession &&
+    Boolean(access.singerName) &&
+    !access.isStageDevice &&
+    !access.isSessionOwner;
 
   // Clear search term if we're expanding an artist (don't filter by search)
   const effectiveSearchTerm = expandArtist ? "" : searchTerm;
@@ -77,19 +87,38 @@ const LibraryScreen: React.FC<LibraryScreenProps> = ({
               >
                 Recently Added
               </TabsTrigger>
-              <TabsTrigger
-                className="text-xl font-semibold text-foreground-dim hover:text-foreground data-[state=active]:text-foreground"
-                value="recently-sang"
-              >
-                Recently Sang
-              </TabsTrigger>
+              {showOwnHistory ? (
+                <TabsTrigger
+                  className="text-xl font-semibold text-foreground-dim hover:text-foreground data-[state=active]:text-foreground"
+                  value="songs-youve-sung"
+                >
+                  Songs You&apos;ve Sung
+                </TabsTrigger>
+              ) : (
+                access.isHost && (
+                  <TabsTrigger
+                    className="text-xl font-semibold text-foreground-dim hover:text-foreground data-[state=active]:text-foreground"
+                    value="recently-sang"
+                  >
+                    Recently Sang
+                  </TabsTrigger>
+                )
+              )}
             </TabsList>
             <TabsContent value="recently-added">
               <RecentlyAddedSongs maxSongs={48} />
             </TabsContent>
-            <TabsContent value="recently-sang">
-              <RecentlySang />
-            </TabsContent>
+            {showOwnHistory ? (
+              <TabsContent value="songs-youve-sung">
+                <SongsYouveSung />
+              </TabsContent>
+            ) : (
+              access.isHost && (
+                <TabsContent value="recently-sang">
+                  <RecentlySang />
+                </TabsContent>
+              )
+            )}
           </Tabs>
         ) : (
           <SongResultsSection

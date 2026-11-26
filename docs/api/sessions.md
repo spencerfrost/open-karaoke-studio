@@ -243,6 +243,32 @@ POST /api/sessions/{session_id}/leave
 
 ---
 
+### Get Performer History
+
+```http
+GET /api/sessions/{session_id}/performers/{performer_id}/history
+```
+
+The songs a roster entry has sung on any night, newest first. History rows match the performer's
+name case- and whitespace-insensitively across every session, or their `user_id` when the entry is
+linked to an account. Deleted and failed songs are left out. Anyone in the session may read any
+performer's history.
+
+**Response:**
+```json
+[
+  {
+    "song": { "id": "…", "title": "Dancing Queen", "artist": "ABBA", "…": "the full song object" },
+    "times_sung": 3,
+    "last_sung_at": "2026-11-20T03:14:00+00:00"
+  }
+]
+```
+
+**Errors:** `403` from outside the session, `404` when the performer isn't on this session's roster.
+
+---
+
 ## Session Playlist
 
 Generate a YouTube Music playlist from the songs performed during a session.
