@@ -46,7 +46,9 @@ backend/
 ├── tests/                  # Pytest suite
 ├── run_api.sh              # Start the FastAPI server
 ├── run_celery.sh           # Start the Celery worker
-└── requirements.txt        # Python dependencies
+├── requirements-ml.txt     # Heavy ML stack (own Docker layer)
+├── requirements.txt        # Runtime dependencies (includes the ML file)
+└── requirements-dev.txt    # Runtime + test and lint tools
 ```
 
 ## Getting Started
@@ -68,7 +70,7 @@ backend/
    ```
 3. Install dependencies:
    ```bash
-   pip install -r requirements.txt
+   pip install -r requirements-dev.txt
    ```
 
 ### Running the Backend

@@ -64,20 +64,20 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-cpu-${{ hashFiles('backend/requirements.txt') }}
+          key: ${{ runner.os }}-pip-cpu-${{ hashFiles('backend/requirements*.txt') }}
           restore-keys: ${{ runner.os }}-pip-cpu-
 
       - name: Install system dependencies
         run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg libsndfile1
 
-      # Install CPU torch FIRST so requirements.txt doesn't pull CUDA builds
+      # Install CPU torch FIRST so the requirements files don't pull CUDA builds
       - name: Install CPU-only PyTorch
         run: pip install --no-cache-dir torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 
       - name: Install Python dependencies
         run: |
           pip install --no-cache-dir "audio-separator>=0.17.0"
-          pip install --no-cache-dir -r requirements.txt
+          pip install --no-cache-dir -r requirements-dev.txt
 
       - name: Format check (black + isort)
         run: |

@@ -90,9 +90,19 @@ case $COMMAND in
     update)
         check_env
         echo -e "${BLUE}🔄 Rebuilding...${NC}"
-        # Build while the old containers keep serving, then swap them in
+        # Build while the old containers keep serving, then swap them in. Compose
+        # only recreates the containers whose image or settings changed.
         docker compose build
-        docker compose up -d
+
+        # API and web first: a few seconds' gap that the stage plays through
+        # (songs are already in its memory) and every page reconnects after.
+        docker compose up -d --no-deps --wait api frontend
+        echo -e "${GREEN}✅ API and web updated${NC}"
+
+        # Celery last. A recreated worker first finishes the task it is
+        # running, so this can wait a minute or two; new songs queue meanwhile.
+        echo -e "${BLUE}⏳ Swapping the Celery workers once their current tasks finish...${NC}"
+        docker compose up -d --no-deps celery
         echo -e "${GREEN}✅ Updated${NC}"
         ;;
 

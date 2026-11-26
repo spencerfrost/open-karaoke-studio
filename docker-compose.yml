@@ -42,6 +42,8 @@ services:
 
   # FastAPI Backend API (unified API + WebSockets)
   api:
+    # One backend image for the API and Celery, built once per deploy
+    image: open-karaoke-studio-backend
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -87,11 +89,15 @@ services:
 
   # Celery Worker for audio processing
   celery:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    # The image the api service builds
+    image: open-karaoke-studio-backend
+    pull_policy: never
     restart: unless-stopped
-    stop_grace_period: 10s
+    # A deploy stops the workers warm: each finishes the task it is running (a
+    # separation or an alignment, a minute or two at most; batch runs stop
+    # between songs) before the new container starts. Docker kills them only
+    # after this long, which would fail whatever song was mid-processing.
+    stop_grace_period: 10m
     # Three workers (audio, lyrics, enrichment), each in a restart loop; see the script
     command: ./celery_workers.sh
     volumes:
@@ -101,6 +107,9 @@ services:
       # Demucs weights (torch hub) and the torch.compile kernel cache; without it a
       # recreated container re-downloads the weights and recompiles the Roformers
       - torch_cache:/root/.cache/torch
+      # Whisper, wav2vec2 and Qwen models (Hugging Face hub); without it a recreated
+      # container downloads them again on its first lyrics job
+      - hf_cache:/root/.cache/huggingface
     environment:
       - TORCHINDUCTOR_CACHE_DIR=/root/.cache/torch/inductor
       - CELERY_BROKER_URL=redis://redis:6379/0
@@ -157,6 +166,7 @@ volumes:
   postgres_data:
   backend_logs:
   torch_cache:
+  hf_cache:
 
 networks:
   karaoke-network:

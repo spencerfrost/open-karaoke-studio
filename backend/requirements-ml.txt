@@ -1,0 +1,17 @@
+# The heavy ML stack (several GB). The Docker image installs this in its own layer
+# before requirements.txt, so adding a small package there doesn't reinstall these.
+# Change this file rarely; a change here reinstalls all of it (from the local pip
+# cache when building the image).
+numpy>=1.23.0,<2.4
+torch>=2.0.0
+torchaudio>=2.2.0
+soundfile
+librosa
+# The fork below has updated torchaudio requirements to work with newer versions
+git+https://github.com/spencerfrost/demucs.git
+whisperx
+# faster-whisper 1.2.1 opens audio with av.open(metadata_errors=...), which av 19 removed
+av>=11,<19
+qwen-asr
+# Audio separation experiments - UVR/Roformer models for lead/backing vocal isolation
+audio-separator[gpu]==0.47.0

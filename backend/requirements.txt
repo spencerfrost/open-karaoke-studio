@@ -1,4 +1,7 @@
-# Python version requirement: 3.10+
+# Runtime dependencies. The heavy ML stack lives in requirements-ml.txt; test and
+# lint tools in requirements-dev.txt (what a dev venv installs).
+-r requirements-ml.txt
+
 # FastAPI and async server
 fastapi>=0.104.0
 werkzeug>=3.0.0
@@ -6,9 +9,7 @@ uvicorn[standard]>=0.40.0
 slowapi>=0.1.9
 httpx>=0.25.0
 python-multipart>=0.0.6
-numpy>=1.23.0,<2.4
-torch>=2.0.0
-torchaudio>=2.2.0
+gunicorn
 # GPU memory readings without a CUDA context (app/services/gpu_memory.py)
 nvidia-ml-py>=12.0
 pydantic>=2.11.3
@@ -22,34 +23,9 @@ psycopg2-binary>=2.9.0
 alembic>=1.8.0
 python-json-logger>=3.1
 concurrent-log-handler>=0.9.31
-soundfile
-librosa
-cachetools>=5.0.0
-# Testing dependencies
-pytest>=7.0.0
-pytest-cov>=4.0.0
-pytest-mock>=3.10.0
-pytest-asyncio>=0.21.0
-factory-boy>=3.2.0
-freezegun>=1.2.0
-responses>=0.22.0
-pytest-xdist>=3.0.0
-Faker>=37.0.0
-# Code quality and formatting tools
-pylint>=2.15.0
-black>=22.0.0
-isort>=5.10.0
-# The fork below has updated torchaudio requirements to work with newer versions
-git+https://github.com/spencerfrost/demucs.git
-whisperx
-# faster-whisper 1.2.1 opens audio with av.open(metadata_errors=...), which av 19 removed
-av>=11,<19
-qwen-asr
-# Audio separation experiments - UVR/Roformer models for lead/backing vocal isolation
-audio-separator[gpu]==0.47.0
 colorlog>=6.0.0
+cachetools>=5.0.0
 ytmusicapi>=1.12.3
-gunicorn
 syncedlyrics
 pyacoustid
 langdetect

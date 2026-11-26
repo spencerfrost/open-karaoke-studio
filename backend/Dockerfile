@@ -27,7 +27,14 @@ RUN pip install --no-cache-dir \
     librosa \
     soundfile
 
-# Copy requirements and install remaining dependencies
+# The ML stack (WhisperX, Demucs, audio-separator, ...) in a layer of its own, so a
+# change to requirements.txt doesn't reinstall it. Only a change to
+# requirements-ml.txt reruns this.
+COPY requirements-ml.txt .
+RUN pip install --no-cache-dir -r requirements-ml.txt
+
+# Everything else is small and quick to reinstall. Test and lint tools
+# (requirements-dev.txt) stay out of the image.
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
