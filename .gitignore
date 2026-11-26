@@ -98,3 +98,4 @@ case-study.json
 
 # Database dumps from scripts/docker-prod.sh backup
 backups/
+portfolio-shots/
