@@ -211,12 +211,8 @@ def qwen3_fa() -> SongRunner:
     import torch
     from qwen_asr.inference.qwen3_forced_aligner import Qwen3ForcedAligner
 
-    from app.services.lyrics_transcription import (
-        _configure_hf_cache_environment,
-        _resolve_qwen_language,
-    )
+    from app.services.lyrics_transcription import _resolve_qwen_language
 
-    _configure_hf_cache_environment("benchmark")
     cuda = torch.cuda.is_available()
     aligner = Qwen3ForcedAligner.from_pretrained(
         "Qwen/Qwen3-ForcedAligner-0.6B",

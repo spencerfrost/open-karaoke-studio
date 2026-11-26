@@ -1,7 +1,6 @@
 """ASR transcription helpers for generating fallback lyrics from vocals audio."""
 
 import logging
-import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,25 +36,6 @@ class TranscribedLyricsResult(TypedDict):
     alignment: dict[str, Any]
     asr_provider: ASRProvider
     asr_model: str
-
-
-def _resolve_hf_cache_dir() -> Path:
-    """Return a writable Hugging Face cache directory for ASR model downloads."""
-    backend_root = Path(__file__).resolve().parents[2]
-    return backend_root / ".cache" / "huggingface"
-
-
-def _configure_hf_cache_environment(song_id: str) -> Path:
-    """Ensure Hugging Face cache env vars point to a writable local path."""
-    cache_dir = _resolve_hf_cache_dir()
-    cache_dir.mkdir(parents=True, exist_ok=True)
-
-    # Keep all HF artifacts under one controlled writable root.
-    os.environ["HF_HOME"] = str(cache_dir)
-    os.environ["HUGGINGFACE_HUB_CACHE"] = str(cache_dir / "hub")
-
-    log_lyrics_event(song_id, "lyrics_asr_cache_configured", cache_dir=str(cache_dir))
-    return cache_dir
 
 
 def _song_id_from_vocals_path(vocals_path: Path) -> str:
@@ -627,7 +607,6 @@ def transcribe_lyrics_from_vocals(
 ) -> TranscribedLyricsResult | None:
     """Transcribe vocals and format the result for lyrics storage."""
     song_id = _song_id_from_vocals_path(vocals_path)
-    cache_dir = _configure_hf_cache_environment(song_id)
     resolved_provider = _resolve_asr_provider(provider)
     resolved_device = _resolve_alignment_device(device)
     transcription_language = (language or "").strip() or None
@@ -639,13 +618,12 @@ def transcribe_lyrics_from_vocals(
     ).strip() or default_model_name
 
     logger.info(
-        "Transcribing vocals for song %s with %s ASR (language=%s, device=%s, model=%s, hf_cache=%s)",
+        "Transcribing vocals for song %s with %s ASR (language=%s, device=%s, model=%s)",
         song_id,
         resolved_provider,
         transcription_language,
         resolved_device,
         resolved_model_name,
-        cache_dir,
     )
     log_lyrics_event(
         song_id,

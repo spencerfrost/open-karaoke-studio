@@ -826,8 +826,8 @@ When a song's lyrics look wrong, grep that file for the song id first. A full GP
 Model choices are constants at the top of `lyrics_transcription.py`: WhisperX with faster-whisper
 `small`, or `qwen3` with the Qwen3 ASR and forced-aligner models. The device is picked
 automatically (CUDA when available). The benchmark and experiment scripts pass `provider`,
-`model_name` and `device` to try others. Hugging Face models cache under
-`backend/.cache/huggingface`.
+`model_name` and `device` to try others. Hugging Face models cache in the standard
+`~/.cache/huggingface` (the `hf_cache` volume in the prod Celery container).
 
 Tests: backend `tests/` has about 20 lyrics test files (`test_lyrics_*`, `test_batch_align_lyrics`,
 `test_syncedlyrics_service`). Frontend has `lrcParser.test.ts`, `activeLineTiming.test.ts` and
