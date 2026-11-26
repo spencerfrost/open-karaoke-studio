@@ -29,9 +29,11 @@ How it works: [Song & Library Metadata](/domains/song-library).
 **Features:**
 - **Phones and desktop (`/`):**
   - Search across title, artist, album and show name with live filtering
-  - Two tabs when not searching: **Recently Added** (up to 48 songs) and a history tab. A host
+  - Two tabs when not searching: **Recently Added** (up to 48 songs) and a history tab. A song
+    counts as sung once it plays to 90%. A host
     gets **Recently Sang** (everyone's performances, newest first). A guest who joined under a
-    name gets **Songs You've Sung**: every song sung under that name on any night, with how many
+    name gets **Songs You've Sung**: every song sung under that name on any night (in a demo
+    session, just that night), with how many
     times and when last. Tapping one opens it to add to the queue again
   - Artist accordion with an A–Z index bar and infinite scroll. Shows (musicals) are listed
     alongside artists
@@ -736,7 +738,7 @@ How it works: [Sessions, Queue & Realtime](/domains/sessions-realtime).
     It also shows the address and code to type when a camera won't scan
 - **Ending a Session:**
   - "Exit stage → End the session" (owner only) ends the night for everyone and shows a recap,
-    with a YouTube Music playlist of the night's songs
+    with a YouTube Music playlist of the songs sung that night
   - "Exit stage → Keep it running" leaves stage mode without ending anything
   - If the host's connection drops, the session waits 30 seconds for it to come back, which
     covers a page refresh or a Wi-Fi blip

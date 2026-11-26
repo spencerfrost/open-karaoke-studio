@@ -126,7 +126,10 @@ def _generate_playlist(session_id: str, job_id: str) -> None:
         with get_db_session() as db:
             rows = (
                 db.query(PerformanceHistory)
-                .filter(PerformanceHistory.session_id == session_id)
+                .filter(
+                    PerformanceHistory.session_id == session_id,
+                    PerformanceHistory.finished_at.isnot(None),
+                )
                 .order_by(PerformanceHistory.performed_at)
                 .all()
             )

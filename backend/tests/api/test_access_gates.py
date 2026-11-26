@@ -296,7 +296,10 @@ class TestHostWideEndpoints:
         for session_id, singer in (("ABCD", "Real Guest"), ("DEMO", "Visitor")):
             db.add(
                 PerformanceHistory(
-                    session_id=session_id, singer_name=singer, performed_at=utc_now()
+                    session_id=session_id,
+                    singer_name=singer,
+                    performed_at=utc_now(),
+                    finished_at=utc_now(),
                 )
             )
         db.commit()
@@ -317,7 +320,10 @@ class TestHostWideEndpoints:
         _hosted_session(db, "ABCD", host)
         db.add(
             PerformanceHistory(
-                session_id="ABCD", singer_name="Real Guest", performed_at=utc_now()
+                session_id="ABCD",
+                singer_name="Real Guest",
+                performed_at=utc_now(),
+                finished_at=utc_now(),
             )
         )
         db.commit()

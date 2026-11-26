@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 from app.db.database import get_db_session
 from app.db.models import KaraokeSession, SessionPlaybackState, User
 from app.services.auth_service import verify_token
+from app.services.performance_history_service import record_finished_if_due
 from app.services.session_service import deactivate_session, find_session_member
 
 from .connection_manager import SessionConnectionManager
@@ -203,6 +204,9 @@ def persist_session_playback_state(
             playback_state.current_song_id = current_song_id
         if is_ready is not None:
             playback_state.is_ready = is_ready
+
+        if current_time is not None:
+            record_finished_if_due(db, playback_state)
 
         db.commit()
 

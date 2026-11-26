@@ -1200,7 +1200,9 @@ def get_performer_history(
     what a phone shows as "Songs you've sung".
 
     Anyone in the session may read anyone's: the room is friends, the same
-    call the turn actions make.
+    call the turn actions make. A demo session is open to strangers, so it
+    only reads its own night - otherwise typing a regular's name would show
+    what they sang at private ones.
     """
     performer = (
         db.query(SessionPerformer)
@@ -1220,7 +1222,11 @@ def get_performer_history(
             # Stored as naive UTC; say so, or a browser reads it as local time.
             last_sung_at=sung.last_sung_at.replace(tzinfo=timezone.utc).isoformat(),
         )
-        for sung in singer_history(db, performer)
+        for sung in singer_history(
+            db,
+            performer,
+            this_session_only=is_demo_session(db, performer.session),
+        )
     ]
 
 

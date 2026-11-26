@@ -174,10 +174,12 @@ def _point_after(
 def _has_sung(
     db: Session, session: KaraokeSession, performer: SessionPerformer
 ) -> bool:
-    """Whether `performer` has finished a song in this session.
+    """Whether `performer` has had a song in this session.
 
-    History is written when the *next* song starts, so the caller must have
-    added the previous song's row first; it is flushed here so the query sees it.
+    Any history row counts, finished or not: a song stopped halfway was still
+    their turn. A song that didn't finish is only written when the *next* song
+    starts, so the caller must have added the previous song's row first; it is
+    flushed here so the query sees it.
     """
     db.flush()
     return (

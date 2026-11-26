@@ -50,6 +50,7 @@ def _perform(db, song_id, video_id, minutes_ago):
             singer_name="Sam",
             session_id=SESSION_ID,
             performed_at=utc_now() - timedelta(minutes=minutes_ago),
+            finished_at=utc_now() - timedelta(minutes=minutes_ago),
         )
     )
     db.commit()

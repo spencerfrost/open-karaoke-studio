@@ -191,7 +191,7 @@ interface JobData {
 
 | Type | Description | Sender | Payload |
 |------|-------------|--------|---------|
-| `update_player_state` | Update playback position | Host | `{ isPlaying?, currentTime?, duration? }` |
+| `update_player_state` | Update playback position. The first report past 90% of the song logs it as sung | Host | `{ isPlaying?, currentTime?, duration? }` |
 | `playback_play` | Start playback | Host | none |
 | `playback_pause` | Pause playback | Host | none |
 | `reset_player_state` | Reset playback | Host | none |

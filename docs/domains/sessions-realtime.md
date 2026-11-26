@@ -125,7 +125,8 @@ Things the diagram doesn't show:
 - **The song playing now is still a queue row.** `/play` points
   `session_playback_states.current_queue_item_id` at the item, and the row stays in
   `karaoke_queue` until the *next* `/play`. At that point it is written to
-  `performance_history` and deleted. Both queue payloads split the current item back out as
+  `performance_history`, unless it already was at 90% (see
+  [player-stage.md](player-stage.md#performance-history)), and deleted. Both queue payloads split the current item back out as
   `current`.
 - **`position` is append mode's order and nothing else.** Rotation mode ignores it and
   computes play order on every read (see [The rotation](#the-rotation)).
@@ -408,7 +409,7 @@ Client → server ([`websocket_unified_session_endpoint`](https://github.com/spe
 | `authenticate {device_id, token?}` | must be first | Admits the connection if `device_id` is an active member of this live session, otherwise `auth_failed {reason: "not_a_member"}` and close 1008. A token sets `is_session_owner`; a bad one gets a non-fatal `auth_failed {reason}`. Answered by `session_connected`. Not handled after the first message. |
 | `join_performance` | — | Replies `performance_state` with the session's in-memory state. |
 | `update_performance_control {control, value}` | control whitelist | Sets one of the mix/display controls (`PERFORMANCE_CONTROLS`: the three volumes, `lyrics_size`, `lyrics_offset`) and relays `control_updated` to the others. Any other key gets `permission_denied`. |
-| `update_player_state {isPlaying, currentTime, duration}` | owner | Updates and persists, relays `performance_state`. |
+| `update_player_state {isPlaying, currentTime, duration}` | owner | Updates and persists, relays `performance_state`. The first report past 90% of the song logs it to `performance_history`. |
 | `playback_play` / `playback_pause` / `reset_player_state` / `song_loaded` / `song_ready` | owner | Updates and persists, relays the same type with `state`. |
 | `join_queue_room` | — | Replies `queue_joined`. The socket is already in the room. This is just a handshake the Stage uses as its cue to ask for the queue. |
 | `request_queue_update` | — | Replies `queue_updated` with `current`/`upcoming`/`items`, without `turn` (see [debt](#two-queue-serializers-and-one-of-them-is-thrown-away)). Every item carries `performerId`. |
@@ -484,7 +485,7 @@ behind on, so a change to alignment or a new measurement reaches the song before
 `POST /{item_id}/play` is what the Stage calls when the handoff screen or the queue rail starts
 someone. It:
 
-1. writes the *previous* current item to `performance_history` and deletes it,
+1. writes the *previous* current item to `performance_history` if it didn't reach 90%, and deletes it,
 2. points `current_queue_item_id` at this item and resets playback to paused at 0,
 3. calls [`turn_service.record_play`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/turn_service.py), the only
    automatic move of the pointer (see below),
@@ -537,7 +538,7 @@ the item is already `upcoming[0]`.
 |---|---|---|---|
 | Holder's song starts (bumped or not) | `/play` → `record_play` | Advances to the next seat | |
 | Someone else's song starts | `/play` → `record_play` | To the seat after the singer | The turn follows whoever sings. Whoever sat between the holder and them waits a lap. |
-| Someone else's song starts, their first of the night | `/play` → `record_play` | Stays on the holder | They're reseated just ahead of the holder, the way Add performer seats people. A walk-up joins at the end of the circle, so following them would skip everyone in between. "First" means no `performance_history` row for them in this session. |
+| Someone else's song starts, their first of the night | `/play` → `record_play` | Stays on the holder | They're reseated just ahead of the holder, the way Add performer seats people. A walk-up joins at the end of the circle, so following them would skip everyone in between. "First" means no `performance_history` row for them in this session, finished or not. |
 | Someone else's bumped song starts | `/play` → `record_play` | Stays | An extra song. `bumped_item_id` cleared (for any bumped song) |
 | **Skip my turn** | `/turn/skip` | Advances | Their songs don't move, so each is a lap later. Skipping a bump cancels the bump, and the turn goes back to the holder unless the bump was the holder's own. |
 | **Add performer** | `/turn/insert` | Onto the new person | Every seat ≥ the holder's moves up one, inactive rows included, so an undo still lands in place. Rejects a name already in the circle. |
@@ -672,7 +673,7 @@ When the host ends the night, `endSession()` fires `POST /api/sessions/{id}/play
 ([session_playlist.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/session_playlist.py),
 [useSessionPlaylist.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/session/hooks/useSessionPlaylist.ts)). The
 backend runs a FastAPI `BackgroundTask`, not Celery. It collects the `video_id` of every
-`performance_history` row for the session in order, creates a YouTube Music playlist named
+finished `performance_history` row for the session in order, creates a YouTube Music playlist named
 "Karaoke Night — {date}", and keeps its state in a `Job` row with id `playlist-{session_id}`
 (status JSON in `status_message`). It's idempotent per session: a second POST returns the existing
 job.

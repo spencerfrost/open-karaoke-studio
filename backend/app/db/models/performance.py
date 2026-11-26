@@ -1,6 +1,11 @@
 # backend/app/db/models/performance.py
 """
-Performance history model - records every song that starts playing.
+Performance history model - one row per song that was sung.
+
+A row is written when a song reaches FINISHED_FRACTION of its length, or when
+the next song replaces it, whichever comes first. Only the first sets
+finished_at: "sung" (history, the recap, play counts) means finished, while the
+rotation's "has sung tonight" counts any row.
 """
 
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String
@@ -35,6 +40,9 @@ class PerformanceHistory(Base):
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     performed_at = Column(DateTime, default=utc_now, nullable=False)
+    # When it reached FINISHED_FRACTION of its length. Null when the next song
+    # replaced it before that.
+    finished_at = Column(DateTime, nullable=True)
 
     song = relationship("DbSong")
     session = relationship("KaraokeSession")

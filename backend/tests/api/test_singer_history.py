@@ -49,14 +49,16 @@ def _make_song(db, song_id, title, status="processed"):
     db.commit()
 
 
-def _sang(db, song_id, singer_name, session_id, days_ago, user_id=None):
+def _sang(db, song_id, singer_name, session_id, days_ago, user_id=None, finished=True):
+    when = utc_now() - timedelta(days=days_ago)
     db.add(
         PerformanceHistory(
             song_id=song_id,
             singer_name=singer_name,
             session_id=session_id,
             user_id=user_id,
-            performed_at=utc_now() - timedelta(days=days_ago),
+            performed_at=when,
+            finished_at=when if finished else None,
         )
     )
     db.commit()
@@ -139,6 +141,17 @@ def test_history_leaves_out_deleted_and_failed_songs(client, db):
     assert _history(client, "AAAA", sam) == []
 
 
+def test_history_leaves_out_songs_that_didnt_finish(client, db):
+    _make_session(db, "AAAA")
+    _make_song(db, "song-1", "Cut short")
+    _sang(db, "song-1", "Sam", "AAAA", days_ago=1, finished=False)
+
+    sam = resolve_or_create_performer(db, "AAAA", "Sam")
+    db.commit()
+
+    assert _history(client, "AAAA", sam) == []
+
+
 def test_history_404s_for_a_performer_from_another_session(client, db):
     _make_session(db, "AAAA")
     _make_session(db, "BBBB")
@@ -168,3 +181,31 @@ def test_guest_cannot_read_another_sessions_history(client, fastapi_app, db):
 
     assert response.status_code == 403
     assert db.query(SessionPerformer).count() == 1
+
+
+def test_a_demo_session_only_reads_its_own_night(client, db):
+    """A stranger in the public demo can't read a regular's private nights."""
+    demo_host = User(username="demo-1", password_hash="x", is_host=True, is_demo=True)
+    db.add(demo_host)
+    db.commit()
+    _make_session(db, "PRIV")
+    db.add(
+        KaraokeSession(
+            session_id="DEMO",
+            display_code="DEMO",
+            host_device_id="rest_demo",
+            host_user_id=demo_host.id,
+            expires_at=utc_now() + timedelta(hours=8),
+            is_active=True,
+        )
+    )
+    db.commit()
+    _make_song(db, "private", "Sung at home")
+    _make_song(db, "demo", "Sung in the demo")
+    _sang(db, "private", "Sam", "PRIV", days_ago=3)
+    _sang(db, "demo", "Sam", "DEMO", days_ago=0)
+
+    sam = resolve_or_create_performer(db, "DEMO", "Sam")
+    db.commit()
+
+    assert [i["song"]["id"] for i in _history(client, "DEMO", sam)] == ["demo"]

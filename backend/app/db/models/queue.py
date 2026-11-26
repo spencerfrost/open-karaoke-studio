@@ -25,6 +25,13 @@ class KaraokeQueueItem(Base):
         Integer, ForeignKey("session_performers.id", ondelete="SET NULL"), nullable=True
     )
     created_at = Column(DateTime, default=utc_now, nullable=False)
+    # The history row this song wrote when it finished, so replacing it with
+    # the next song doesn't write a second one.
+    performance_history_id = Column(
+        Integer,
+        ForeignKey("performance_history.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     song = relationship("DbSong", back_populates="queue_items")
     session = relationship(
         "KaraokeSession", back_populates="queue_items", foreign_keys=[session_id]

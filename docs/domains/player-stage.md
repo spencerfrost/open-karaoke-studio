@@ -546,7 +546,7 @@ The TV is the session owner's device, so the server accepts its player messages.
 | A song is set | `song_loaded {songId, duration}` | Updates and persists the session's playback state, relays to the room |
 | Stems decoded | `song_ready {songId, duration}` | Same, with `is_ready` |
 | Play / pause pressed | `playback_play` / `playback_pause` | Same |
-| Every 300 ms while playing, and on pause/seek | `update_player_state {isPlaying, currentTime, duration}` | Persists, relays `performance_state` |
+| Every 300 ms while playing, and on pause/seek | `update_player_state {isPlaying, currentTime, duration}` | Persists, relays `performance_state`, and logs the song as sung the first time it passes 90% |
 | A fader or lyrics size/offset changes, a song loads, or the TV reconnects as owner | `update_performance_control {control, value}` | Updates the in-memory dict, relays `control_updated`. Not persisted. |
 
 The gate on each of these is in [sessions-realtime.md § Message catalogue](sessions-realtime.md#message-catalogue).
@@ -803,7 +803,7 @@ song.
 ## Performance history
 
 [`GET /api/performance-history`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/performance_history.py) is a host-only,
-paginated list of every song performed, newest first, across all sessions. The library's
+paginated list of every song sung (finished, see below), newest first, across all sessions. The library's
 `RecentlySang` section reads it through `usePerformanceHistory`, and only a host sees that tab.
 
 A guest's phone shows **Songs You've Sung** in its place: `SongsYouveSung` finds the phone's own
@@ -811,17 +811,35 @@ roster entry by name (`useMyPerformer`) and reads
 `GET /api/sessions/{id}/performers/{pid}/history` through `useSingerHistory`.
 `roster_service.singer_history` matches history rows on `lower(trim(singer_name))` against the
 performer's normalized name, across every session, or on `user_id` when the roster entry has one.
-It groups by song (times sung, last sung), newest first, and leaves out deleted and failed songs.
+It groups by song (times sung, last sung), newest first, and leaves out unfinished, deleted and
+failed songs. In a demo session it only reads that session's own rows: the demo is open to
+strangers, who could otherwise type a regular's name and see what they sang at private nights.
 A name is the whole identity, so two people who use the same name share a list, and one person who
 spells it two ways has two. Tapping a row opens the same `PerformerSongDrawer` a library card
 opens, where Add to Queue queues it again.
 
-Nothing in this slice writes to it. A row is written in `POST /api/karaoke-queue/{id}/play`, when
-the *previous* current song is replaced. So:
+A song counts as **sung** once it reaches 90% of its length.
+[performance_history_service.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/performance_history_service.py)
+is the only writer, from two places:
 
-- A song is logged when the next one starts, not when it finishes.
-- The last song of the night is never logged. Ending the session doesn't log it.
-- `POST /skip` doesn't log either (noted in [sessions-realtime.md](sessions-realtime.md#smaller-things)).
+- **At 90%.** Every `update_player_state` the TV sends is persisted, and the first one with
+  `currentTime >= 0.9 × duration` writes the row with `finished_at` set and links it from the queue
+  item (`karaoke_queue.performance_history_id`). Seeking past the mark counts. It needs
+  `is_ready`: `/play` clears that until the new song reports ready, so a late report from the song
+  it replaced can't log the new one.
+- **When the next song replaces it.** `POST /api/karaoke-queue/{id}/play` writes a row for the
+  previous song only if it isn't linked yet, with `finished_at` null.
+
+Who reads which:
+
+| Reader | Counts |
+|---|---|
+| Recently Sang, Songs You've Sung, the recap playlist, plays on the lyrics feedback page | Finished rows only |
+| The rotation's "first song of the night" (`turn_service._has_sung`) | Any row: a song stopped halfway was still their turn |
+
+So the last song of the night is logged if it got to 90%, and `POST /skip` logs nothing (noted in
+[sessions-realtime.md](sessions-realtime.md#smaller-things)). Rows written before `finished_at`
+existed all count as finished.
 
 The table also stores `performer_id` and `user_id`, which the endpoint doesn't return.
 
@@ -875,6 +893,7 @@ stage starts songs by itself, so the panel keeps these small.
 | [websocketSync.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/shared/websocketSync.test.ts) | A local change wins over stale broadcasts for the debounce window |
 | [tourSteps.test.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/tour/tourSteps.test.ts) | The whole guided tour, driven through its signals |
 | `backend/tests/api/test_performance_history.py` | The history endpoint |
+| `backend/tests/api/test_performance_finished.py` | When a song counts as sung: the 90% mark, `is_ready`, and `/play` not writing twice |
 | `backend/tests/api/test_singer_history.py` | One performer's history: name match across nights, account match, deleted and failed songs, access |
 
 Not covered: `StageShell`'s screen transitions, the handoff screen, `usePlaybackStateStore`'s

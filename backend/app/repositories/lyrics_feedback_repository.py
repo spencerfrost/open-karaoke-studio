@@ -110,7 +110,10 @@ class LyricsFeedbackRepository:
         if songs:
             plays = (
                 self.db.query(PerformanceHistory.song_id, func.count())
-                .filter(PerformanceHistory.song_id.in_(songs.keys()))
+                .filter(
+                    PerformanceHistory.song_id.in_(songs.keys()),
+                    PerformanceHistory.finished_at.isnot(None),
+                )
                 .group_by(PerformanceHistory.song_id)
                 .all()
             )

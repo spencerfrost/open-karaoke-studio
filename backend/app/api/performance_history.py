@@ -45,13 +45,16 @@ def get_performance_history(
     current_user: User = Depends(require_host),
 ):
     """
-    Get paginated list of performances, most recent first.
+    Get paginated list of performances, most recent first. Only songs that
+    finished count (see performance_history_service).
 
     Admins see every session's; a host sees only the sessions they ran. Hosts
     include the public demo accounts, and other sessions' rows carry singer
     names and join codes.
     """
-    query = db.query(PerformanceHistory)
+    query = db.query(PerformanceHistory).filter(
+        PerformanceHistory.finished_at.isnot(None)
+    )
     if not current_user.is_admin:
         query = query.join(
             KaraokeSession, KaraokeSession.session_id == PerformanceHistory.session_id

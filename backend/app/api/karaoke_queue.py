@@ -36,11 +36,11 @@ from app.db.models import (
     DbSong,
     KaraokeQueueItem,
     KaraokeSession,
-    PerformanceHistory,
     SessionPlaybackState,
     User,
 )
 from app.jobs.song_updates import update_queued_song
+from app.services.performance_history_service import record_replaced
 from app.services.queue_ordering import (
     get_ordered_queue_items,
 )
@@ -612,18 +612,7 @@ async def play_queue_item(
             .first()
         )
         if previous_current_item:
-            history_entry = PerformanceHistory(
-                song_id=previous_current_item.song_id,
-                singer_name=previous_current_item.singer_name,
-                session_id=session_code,
-                performer_id=previous_current_item.performer_id,
-                user_id=(
-                    previous_current_item.performer.user_id
-                    if previous_current_item.performer
-                    else None
-                ),
-            )
-            db.add(history_entry)
+            record_replaced(db, previous_current_item)
             db.delete(previous_current_item)
 
     # Mark selected queue item as the explicit current loaded item

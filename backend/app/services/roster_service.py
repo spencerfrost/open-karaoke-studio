@@ -11,7 +11,7 @@ import logging
 from datetime import datetime
 from typing import List, NamedTuple, Optional
 
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, subqueryload
 
 from app.db.models import DbSong, PerformanceHistory, SessionPerformer
@@ -122,14 +122,20 @@ def resolve_or_create_performer_verbose(
     return ResolvedPerformer(performer, created=True)
 
 
-def singer_history(db: Session, performer: SessionPerformer) -> List[SungSong]:
+def singer_history(
+    db: Session, performer: SessionPerformer, this_session_only: bool = False
+) -> List[SungSong]:
     """Every song this person has sung, across all nights, newest first.
 
     History rows are matched by name the same way the roster matches
     (`lower(trim(name))`), so the same name on a later night finds the earlier
     nights' songs. A row whose `user_id` is the performer's also counts, once
-    roster entries are linked to accounts. Deleted songs (song_id SET NULL) and
-    failed ones, which can't be sung again, are left out.
+    roster entries are linked to accounts. Only finished songs count (see
+    performance_history_service). Deleted songs (song_id SET NULL) and failed
+    ones, which can't be sung again, are left out.
+
+    `this_session_only` limits it to the performer's own session: a public demo
+    session must not read the names sung at anyone's private nights.
     """
     matches = (
         func.lower(func.trim(PerformanceHistory.singer_name))
@@ -138,6 +144,9 @@ def singer_history(db: Session, performer: SessionPerformer) -> List[SungSong]:
     if performer.user_id is not None:
         matches = or_(matches, PerformanceHistory.user_id == performer.user_id)
 
+    if this_session_only:
+        matches = and_(matches, PerformanceHistory.session_id == performer.session_id)
+
     last_sung = func.max(PerformanceHistory.performed_at)
     counts = (
         db.query(
@@ -145,7 +154,11 @@ def singer_history(db: Session, performer: SessionPerformer) -> List[SungSong]:
             func.count(PerformanceHistory.id),
             last_sung,
         )
-        .filter(matches, PerformanceHistory.song_id.isnot(None))
+        .filter(
+            matches,
+            PerformanceHistory.song_id.isnot(None),
+            PerformanceHistory.finished_at.isnot(None),
+        )
         .group_by(PerformanceHistory.song_id)
         .order_by(last_sung.desc())
         .all()
