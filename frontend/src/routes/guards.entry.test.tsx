@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { cleanup, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderRoute } from "@/test/routing";
+import { render } from "@/test/utils";
 import { useAuthStore } from "@/stores/authStore";
 import { updateStore } from "@/test/zustand";
 import AppRoutes from "./AppRoutes";
@@ -64,5 +66,39 @@ describe("Entry - return to and QR prefill", () => {
 
     expect(screen.getByText("You're joining")).toBeInTheDocument();
     expect(screen.getByText("WXYZ")).toBeInTheDocument();
+  });
+
+  // Auto-join from a QR link once fired on the first letter typed, joining
+  // guests as "S" and labelling their songs with it.
+  it("waits for Join before joining with a name being typed", async () => {
+    const joinSession = vi.fn().mockResolvedValue(undefined);
+    renderRoute(<AppRoutes />, "/join/WXYZ", {
+      ...ANON,
+      session: { ...ANON.session, joinSession },
+    });
+
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("What should we call you?"), "Sam");
+    expect(joinSession).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Join" }));
+    expect(joinSession).toHaveBeenCalledOnce();
+    expect(joinSession).toHaveBeenCalledWith("WXYZ", "performer", "Sam");
+  });
+
+  it("auto-joins a scanned QR link with the name this browser remembers", async () => {
+    const joinSession = vi.fn().mockResolvedValue(undefined);
+    renderRoute(<AppRoutes />, "/join/WXYZ", {
+      ...ANON,
+      session: { ...ANON.session, joinSession },
+    });
+    // renderRoute clears localStorage, so remember the name and re-mount.
+    localStorage.setItem("karaokeDisplayName", "Sam");
+    cleanup();
+    render(<AppRoutes />, { initialEntries: ["/join/WXYZ"], withRouter: true });
+
+    await waitFor(() =>
+      expect(joinSession).toHaveBeenCalledWith("WXYZ", "performer", "Sam"),
+    );
   });
 });
