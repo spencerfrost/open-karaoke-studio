@@ -21,6 +21,7 @@ sqlalchemy>=2.0,<2.1
 psycopg2-binary>=2.9.0
 alembic>=1.8.0
 python-json-logger>=3.1
+concurrent-log-handler>=0.9.31
 soundfile
 librosa
 cachetools>=5.0.0

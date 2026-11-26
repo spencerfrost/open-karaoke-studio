@@ -26,8 +26,13 @@ def get_db() -> Generator[Session, None, None]:
     db = SessionLocal()
     try:
         yield db
-    except Exception as e:
-        logger.error("Database session error: %s", e)
+    except HTTPException:
+        # A 4xx/5xx the route chose to send (not found, bad input, YouTube
+        # down): the response already says what happened.
+        db.rollback()
+        raise
+    except Exception:
+        logger.error("Request failed; rolled back its database session", exc_info=True)
         db.rollback()
         raise
     finally:

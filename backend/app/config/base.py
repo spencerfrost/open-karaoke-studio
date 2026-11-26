@@ -27,6 +27,10 @@ class BaseConfig:
     # always keep INFO. Unset: INFO in development, WARNING in production.
     LOG_LEVEL = os.environ.get("LOG_LEVEL", "").strip().upper() or None
 
+    # Where app.log, celery.log and lyrics_timing.jsonl are written. The tests
+    # point it at a temporary folder so their output stays out of the real logs.
+    LOG_DIR = Path(os.environ.get("LOG_DIR", str(BASE_DIR / "backend" / "logs")))
+
     # Database Configuration
     # DATABASE_URL is required - no fallback to SQLite
     DATABASE_URL = os.environ.get("DATABASE_URL")

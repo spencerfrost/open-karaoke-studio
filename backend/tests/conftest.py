@@ -27,6 +27,12 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_PATH}"
 _TEST_LIBRARY_DIR = tempfile.mkdtemp(prefix="okstudio-tests-library-")
 os.environ["LIBRARY_DIR"] = _TEST_LIBRARY_DIR
 
+# And the log files: app/main.py and celery_app.py configure logging at import
+# time, and without this every run adds the tests' deliberate failures (and
+# every TestClient request) to the real app.log and celery.log.
+_TEST_LOG_DIR = tempfile.mkdtemp(prefix="okstudio-tests-logs-")
+os.environ["LOG_DIR"] = _TEST_LOG_DIR
+
 # Add the backend path for imports
 backend_path = str(Path(__file__).parent.parent)
 if backend_path not in sys.path:
@@ -82,6 +88,7 @@ def pytest_sessionfinish(session, exitstatus):
         except FileNotFoundError:
             pass
     shutil.rmtree(_TEST_LIBRARY_DIR, ignore_errors=True)
+    shutil.rmtree(_TEST_LOG_DIR, ignore_errors=True)
 
 
 @pytest.fixture(scope="function")

@@ -51,9 +51,17 @@ if COLORLOG_AVAILABLE:
             dt = datetime.fromtimestamp(record.created, tz=self.timezone)
             return dt.strftime(datefmt or "%H:%M:%S")
 
+        # Set in a Celery worker, where every line is job work (see
+        # send_worker_logs_to_celery_file).
+        worker_process = False
+
         def format(self, record):
             name = record.name or ""
-            if name.startswith("celery") or name.startswith("app.jobs"):
+            if (
+                self.worker_process
+                or name.startswith("celery")
+                or name.startswith("app.jobs")
+            ):
                 record.source_tag = "[JOB]"
             else:
                 record.source_tag = "[API]"
@@ -70,8 +78,8 @@ class LoggingConfig:
 
     def __init__(self, config: BaseConfig):
         self.config = config
-        self.log_dir = Path(config.BASE_DIR) / "backend" / "logs"
-        self.log_dir.mkdir(exist_ok=True)
+        self.log_dir = Path(config.LOG_DIR)
+        self.log_dir.mkdir(parents=True, exist_ok=True)
         self.timezone = config.TIMEZONE
 
     def setup_logging(self, environment: str = "development") -> dict[str, Any]:
@@ -118,14 +126,9 @@ class LoggingConfig:
                         "timezone": self.timezone,
                     }
                 ),
-                "celery": {
-                    "()": TimezoneFormatter,
-                    "format": (
-                        "%(asctime)s - %(name)s - %(levelname)s - "
-                        "%(funcName)s - %(message)s"
-                    ),
-                    "datefmt": "%Y-%m-%d %H:%M:%S %Z",
-                    "timezone": self.timezone,
+                "uvicorn_access": {
+                    "()": "uvicorn.logging.AccessFormatter",
+                    "fmt": '%(levelprefix)s %(client_addr)s - "%(request_line)s" %(status_code)s',
                 },
                 "json": {
                     "()": "pythonjsonlogger.json.JsonFormatter",
@@ -135,6 +138,10 @@ class LoggingConfig:
                     ),
                 },
             },
+            # The API and every Celery worker write these files at once (in prod
+            # from two containers sharing the logs volume). A plain rotating
+            # handler in each process rotates on its own and keeps writing to the
+            # renamed file; this one locks so all of them rotate together.
             "handlers": {
                 "console": {
                     "class": "logging.StreamHandler",
@@ -142,8 +149,13 @@ class LoggingConfig:
                     "formatter": "simple",
                     "stream": "ext://sys.stdout",
                 },
+                "uvicorn_access": {
+                    "class": "logging.StreamHandler",
+                    "formatter": "uvicorn_access",
+                    "stream": "ext://sys.stdout",
+                },
                 "file_info": {
-                    "class": "logging.handlers.RotatingFileHandler",
+                    "class": "concurrent_log_handler.ConcurrentRotatingFileHandler",
                     "level": "INFO",
                     "formatter": "detailed",
                     "filename": str(self.log_dir / "app.log"),
@@ -152,16 +164,16 @@ class LoggingConfig:
                     "encoding": "utf8",
                 },
                 "file_celery": {
-                    "class": "logging.handlers.RotatingFileHandler",
+                    "class": "concurrent_log_handler.ConcurrentRotatingFileHandler",
                     "level": "INFO",
-                    "formatter": "celery",
+                    "formatter": "detailed",
                     "filename": str(self.log_dir / "celery.log"),
                     "maxBytes": 10485760,
                     "backupCount": 5,
                     "encoding": "utf8",
                 },
                 "file_lyrics_timing": {
-                    "class": "logging.handlers.RotatingFileHandler",
+                    "class": "concurrent_log_handler.ConcurrentRotatingFileHandler",
                     "level": "INFO",
                     "formatter": "json",
                     "filename": str(self.log_dir / "lyrics_timing.jsonl"),
@@ -211,7 +223,30 @@ class LoggingConfig:
                     "handlers": ["file_lyrics_timing"],
                     "propagate": False,
                 },
+                # uvicorn sets up its own loggers before it imports the app,
+                # and they write to the console only. Taking over "uvicorn" puts
+                # its startup lines, server errors and "Exception in ASGI
+                # application" tracebacks (uvicorn.error, which passes up to
+                # it) in app.log too. Configuring "uvicorn" resets its child
+                # loggers, so "uvicorn.access" is set again here: one line per
+                # request, console only, in uvicorn's own format.
+                "uvicorn": {
+                    "level": "INFO",
+                    "handlers": ["console", "file_info"],
+                    "propagate": False,
+                },
+                "uvicorn.access": {
+                    "level": "INFO",
+                    "handlers": ["uvicorn_access"],
+                    "propagate": False,
+                },
                 # Third-party loggers (reduce noise)
+                # httpx logs every request at INFO (MusicBrainz, lyrics sources)
+                "httpx": {
+                    "level": "WARNING",
+                    "handlers": ["console"],
+                    "propagate": False,
+                },
                 "urllib3": {
                     "level": "WARNING",
                     "handlers": ["console"],
@@ -244,7 +279,7 @@ class LoggingConfig:
         if environment == "production":
             # Add JSON logging for production monitoring
             log_config["handlers"]["file_json"] = {
-                "class": "logging.handlers.RotatingFileHandler",
+                "class": "concurrent_log_handler.ConcurrentRotatingFileHandler",
                 "level": "INFO",
                 "formatter": "json",
                 "filename": str(self.log_dir / "app.json"),
@@ -321,6 +356,38 @@ def setup_logging(config: BaseConfig):
     log.debug("Logging configured for %s", environment)
 
     return logging_config
+
+
+def send_worker_logs_to_celery_file() -> None:
+    """Make a Celery worker write all of its logs to celery.log.
+
+    A job logs through its own module and through every service it calls
+    (separation engines, lyrics, MusicBrainz), and those use ``app.*`` loggers
+    that write to app.log. Run once at worker start, before any task, so one
+    song's processing reads top to bottom in one file. The API process never
+    calls this and keeps writing app.log.
+    """
+    # dictConfig names each handler after its key in the "handlers" section.
+    handlers = {
+        handler.name: handler
+        for name in ("", "app", "celery")
+        for handler in logging.getLogger(name).handlers
+    }
+    app_file = handlers.get("file_info")
+    celery_file = handlers.get("file_celery")
+    if app_file is None or celery_file is None:
+        return
+    for name in ("", "app"):
+        logger = logging.getLogger(name)
+        if app_file in logger.handlers:
+            logger.removeHandler(app_file)
+            logger.addHandler(celery_file)
+    app_file.close()
+
+    console = handlers.get("console")
+    if console is not None and PrefixedColorFormatter is not None:
+        if isinstance(console.formatter, PrefixedColorFormatter):
+            console.formatter.worker_process = True
 
 
 def get_structured_logger(name: str, extra_fields: Optional[dict[str, Any]] = None):

@@ -3,11 +3,11 @@ import logging
 import multiprocessing
 
 from celery import Celery  # type: ignore
-from celery.signals import worker_ready  # type: ignore
+from celery.signals import worker_init, worker_ready  # type: ignore
 from dotenv import load_dotenv
 
 from app.config import get_config
-from app.config.logging import setup_logging
+from app.config.logging import send_worker_logs_to_celery_file, setup_logging
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +20,14 @@ except RuntimeError:
 load_dotenv()
 config = get_config()
 logging_config = setup_logging(config)
+
+
+# The API imports this module too (to send tasks); only a worker starting up
+# fires worker_init, so only workers move their logs to celery.log.
+@worker_init.connect
+def _send_logs_to_celery_file(**_kwargs):
+    send_worker_logs_to_celery_file()
+
 
 broker_url = config.CELERY_BROKER_URL
 result_backend = config.CELERY_RESULT_BACKEND
