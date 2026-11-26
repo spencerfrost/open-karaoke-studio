@@ -81,8 +81,8 @@ shutdown() {
 }
 trap shutdown INT TERM
 
-# One separation at a time on the GPU.
-run_worker audio --concurrency=1 --queues=audio &
+# One separation at a time on the GPU; queue order is priority order.
+run_worker audio --concurrency=1 --queues=audio,audio_backfill &
 
 # One alignment at a time on the GPU; queue order is priority order.
 run_worker lyrics --concurrency=1 --queues=lyrics,lyrics_backfill &

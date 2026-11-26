@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import yt_dlp
+from yt_dlp.utils import DownloadError
 
 from app.exceptions import ServiceError, ValidationError
 
@@ -22,6 +23,16 @@ logger = logging.getLogger(__name__)
 # How YouTube opens the description of an album track it made from a label's
 # delivery (the "Artist - Topic" channels).
 _ALBUM_TRACK_DESCRIPTION = "Provided to YouTube by"
+
+
+def is_audio_only_download(info: dict[str, Any]) -> bool:
+    """Whether yt-dlp's info is for an audio-only stream (251 Opus, 140 AAC).
+
+    A combined video file (format 18, 360p) carries ~96 kbps AAC with nothing
+    above 16 kHz, and separation then runs on that. Info saved without a
+    vcodec can't say, so it counts as not audio-only.
+    """
+    return info.get("vcodec") == "none"
 
 
 def is_album_art_upload(info: dict[str, Any]) -> bool:
@@ -88,12 +99,8 @@ class YouTubeService(YouTubeServiceInterface):
                 "extract_flat": True,
                 "default_search": "ytsearch",
                 "noplaylist": True,
-                "extractor_args": {
-                    "youtube": {
-                        "player_client": ["android", "web"],
-                        "player_skip": ["js"],
-                    }
-                },
+                # yt-dlp's own choice of player clients: forcing android/web
+                # returns no audio-only formats.
             }
 
             search_term = f"ytsearch{max_results}:{query}"
@@ -131,14 +138,33 @@ class YouTubeService(YouTubeServiceInterface):
             "duration": entry.get("duration"),
         }
 
+    @staticmethod
+    def _download_with(ydl_opts: dict[str, Any], url: str) -> dict[str, Any]:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:  # type: ignore[arg-type]
+            logger.debug("yt_dlp options: %s", ydl_opts)
+            logger.debug("Downloading URL: %s", url)
+            info = ydl.extract_info(url, download=True)
+        if info is None:
+            raise ServiceError(f"Could not download video info from {url}")
+        return dict(info)
+
     def download_video(
         self,
         video_id_or_url: str,
         song_id: Optional[str] = None,
         artist: Optional[str] = None,
         title: Optional[str] = None,
+        into: Optional[Path] = None,
     ) -> "tuple[str, dict[str, Any]]":
-        """Download video and extract metadata, return (song_id, metadata_dict)"""
+        """Download video and extract metadata, return (song_id, metadata_dict)
+
+        The audio lands in the song's folder as original.mp3, and what the
+        download says about the video is saved on the song. With `into` it
+        lands in that folder instead and the song is left alone: the caller
+        moves the files in and saves what it needs (jobs/audio_source_tasks).
+        `metadata_dict["audio_only"]` says whether YouTube gave an audio-only
+        stream.
+        """
         try:
             # Validate URL and extract video ID
             if not self.validate_video_url(video_id_or_url):
@@ -158,12 +184,14 @@ class YouTubeService(YouTubeServiceInterface):
             logger.info("Downloading YouTube video %s to song %s", video_id, song_id)
 
             # Setup download directory
-            song_dir = self.file_service.get_song_directory(song_id)
+            song_dir = into or self.file_service.get_song_directory(song_id)
             outtmpl = str(song_dir / "original.%(ext)s")
 
             cookie_opts, cookie_tmp_path = self._cookie_opts()
             ydl_opts = {
-                "format": "best",
+                # Audio-only streams (251 Opus, 140 AAC) carry the real audio.
+                # Combined audio+video files top out at 360p with ~96 kbps AAC.
+                "format": "bestaudio/best",
                 "outtmpl": outtmpl,
                 "postprocessors": [
                     {
@@ -176,23 +204,27 @@ class YouTubeService(YouTubeServiceInterface):
                 "no_warnings": True,
                 "writeinfojson": True,
                 "noplaylist": True,
-                "extractor_args": {
-                    "youtube": {
-                        "player_client": ["android", "web"],
-                        "player_skip": ["js"],
-                    }
-                },
+                # yt-dlp's own choice of player clients: forcing android/web
+                # returns no audio-only formats.
                 **cookie_opts,
             }
 
-            # Download video
+            # Download video. YouTube sometimes lists an audio-only stream and
+            # then refuses it (HTTP 403) while the combined file still works,
+            # so a failed audio-only download tries that before giving up.
             try:
-                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                    logger.debug("yt_dlp options: %s", ydl_opts)
-                    logger.debug("Downloading URL: %s", url)
-                    info = ydl.extract_info(url, download=True)
-                    if info is None:
-                        raise ServiceError(f"Could not download video info from {url}")
+                try:
+                    info = self._download_with(ydl_opts, url)
+                except DownloadError as e:
+                    logger.warning(
+                        "Audio-only download of %s failed (%s); trying the "
+                        "combined video file",
+                        video_id,
+                        e,
+                    )
+                    for partial in song_dir.glob("original.*.part"):
+                        partial.unlink(missing_ok=True)
+                    info = self._download_with({**ydl_opts, "format": "best"}, url)
             finally:
                 if cookie_tmp_path:
                     Path(cookie_tmp_path).unlink(missing_ok=True)
@@ -212,6 +244,14 @@ class YouTubeService(YouTubeServiceInterface):
 
             # Extract and create metadata dict
             metadata_dict = self._extract_metadata_from_youtube_info(info)
+            metadata_dict["audio_only"] = is_audio_only_download(info)
+            if not metadata_dict["audio_only"]:
+                logger.warning(
+                    "YouTube gave no audio-only stream for %s (format %s): the "
+                    "audio comes from a combined video file",
+                    video_id,
+                    info.get("format_id"),
+                )
 
             # Extract duration from downloaded audio file if not available from YouTube
             if not metadata_dict.get("duration"):
@@ -244,12 +284,18 @@ class YouTubeService(YouTubeServiceInterface):
             logger.info(
                 "Successfully downloaded YouTube video %s as song %s", video_id, song_id
             )
+            if into is not None:
+                return song_id, metadata_dict
             try:
                 from app.db.database import get_db_session
                 from app.repositories.song_repository import SongRepository
+                from app.services.processing_versions import AUDIO_SOURCE_VERSION
 
                 updates: dict[str, Any] = {
-                    "video_is_album_art": is_album_art_upload(info)
+                    "video_is_album_art": is_album_art_upload(info),
+                    "audio_source_version": (
+                        AUDIO_SOURCE_VERSION if metadata_dict["audio_only"] else None
+                    ),
                 }
                 if metadata_dict.get("duration"):
                     updates["duration"] = metadata_dict["duration"]

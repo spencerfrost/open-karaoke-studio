@@ -96,6 +96,7 @@ class DbSong(Base):
     # Which version of each step last reached an answer for this song (see
     # services/processing_versions.py). Empty or behind: the step runs again
     # when the song is next queued to sing.
+    audio_source_version = Column(Integer, nullable=True)
     loudness_version = Column(Integer, nullable=True)
     singing_map_version = Column(Integer, nullable=True)
     vocal_range_version = Column(Integer, nullable=True)

@@ -27,7 +27,7 @@ flowchart TB
     end
 
     subgraph Broker["Redis"]
-        QA(["queue: audio"])
+        QA(["queue: audio<br/>then audio_backfill"])
         QE(["queue: enrichment"])
         QL(["queue: lyrics<br/>then lyrics_backfill"])
     end
@@ -174,7 +174,7 @@ Three workers, started by [celery_workers.sh](https://github.com/spencerfrost/op
 
 | Worker | Concurrency | Queues | Tasks |
 |---|---|---|---|
-| `audio` | 1 | `audio` | `process_youtube_job`, `process_audio_job` |
+| `audio` | 1 | `audio`, then `audio_backfill` | `process_youtube_job`, `process_audio_job` on `audio`; a library run's `upgrade_song_audio_source` on `audio_backfill` |
 | `lyrics` | 1 | `lyrics`, then `lyrics_backfill` | `align_song_lyrics`: a new song's or a person's on `lyrics`, a library run's on `lyrics_backfill` |
 | `enrichment` | 3 | `enrichment` | artwork, loudness, singing map, vocal range, album-art video, fingerprint, artist credits, `update_song_step`, all `batch_*`, and — by falling through to the default queue — `prefetch_song_lyrics` |
 
@@ -183,10 +183,11 @@ has a worker to itself, and everything that can finish after the song is playabl
 `enrichment`. A new song's alignment starts as soon as `vocals.mp3` exists, while separation is
 still writing the backing vocals, and never queues behind a slow vocal range check.
 
-Two settings make the lyrics worker's queue order a real priority:
+Two settings make the audio and lyrics workers' queue order a real priority:
 
 - `queue_order_strategy: "sorted"` (a broker transport option) makes a worker check its queues
-  in name order on every fetch, so `lyrics` is always tried before `lyrics_backfill`. Celery's
+  in name order on every fetch, so `audio` is always tried before `audio_backfill` and `lyrics`
+  before `lyrics_backfill`. Celery's
   default rotates between them.
 - `--disable-prefetch` makes a worker fetch only when it has a free slot. Otherwise it would
   hold the next backfill task in reserve, ahead of anything that arrives later.
@@ -542,7 +543,7 @@ song is left as a broken library row, not removed.
 karaoke_library/{song_id}/
 ├── original.mp3          # yt-dlp, FFmpegExtractAudio @ 320kbps
 ├── original.info.json    # writeinfojson — raw yt-dlp metadata
-├── vocals.mp3            # lead vocals
+├── vocals.mp3            # lead vocals; stems are MP3 at MP3_BITRATE_KBPS (320)
 ├── backing_vocals.mp3    # three_track engines only
 ├── instrumental.mp3      # the karaoke track
 └── thumbnail.jpg         # fetched by fetch_song_artwork when no album cover is found
@@ -557,17 +558,60 @@ actually written is `.mp3`), and `file_management.get_thumbnail_path` carries a 
 `FileService.get_thumbnail_path()`" note pointing at a method that doesn't exist. Prefer
 `FileService` in new code.
 
-Search and download configure yt-dlp with `player_client: ["android", "web"]`,
-`player_skip: ["js"]`, and optional cookie support (`_cookie_opts` writes a temp cookie file and
-deletes it in a `finally`). Those are age-gate / bot-check workarounds and the first thing to check
-when downloads start failing en masse. The preview route leaves yt-dlp's default clients alone.
+Search and download leave yt-dlp's player clients at its defaults, plus optional cookie support
+(`_cookie_opts` writes a temp cookie file and deletes it in a `finally`). Forcing clients such as
+`android`/`web` returns no audio-only formats. A download then falls back to format 18, a 360p
+mp4 whose AAC audio stops at 16 kHz, and separation runs on that.
 
-::: warning Downloads may be lower quality than they look
-With those two clients forced, current yt-dlp no longer gets YouTube's audio-only formats.
-`bestaudio/best` then falls back to format 18, a 360p mp4 with ~96 kbps AAC, and that is what gets
-re-encoded to a 320 kbps `original.mp3`. yt-dlp's default clients still get the audio-only
-formats. The download runs in Celery, so changing this needs a worker restart.
-:::
+Downloads ask for `bestaudio/best`, which on YouTube is normally format 251 (Opus, ~130 kbps,
+full bandwidth) or 140 (AAC, 128 kbps). YouTube sometimes lists an audio-only stream and then
+refuses it (HTTP 403) while the combined file still downloads, so a failed download tries again
+with `best` before giving up. `FFmpegExtractAudio` then re-encodes it to a 320 kbps
+`original.mp3`, the name every later step reads. The re-encode adds no quality. The format yt-dlp
+picked is in `original.info.json` (`format_id`), and `songs.audio_source_version` is set when it
+was an audio-only stream. Songs downloaded from format 18 keep that audio until the
+[low-quality audio job](#re-downloading-low-quality-audio) downloads them again.
+
+### Re-downloading low-quality audio
+
+The **Re-download low-quality audio** job (kind `audio_source`, `batch_upgrade_audio_source` in
+[jobs/batch_tasks.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/batch_tasks.py)) covers YouTube songs whose
+`audio_source_version` is behind `AUDIO_SOURCE_VERSION` in
+[services/processing_versions.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/processing_versions.py).
+It runs on the enrichment worker like every batch task, one song at a time:
+
+```mermaid
+flowchart TD
+    Next["next song"] --> Info{"original.info.json:<br/>vcodec is none?"}
+    Info -- yes --> Mark["set audio_source_version<br/>(no download)"]
+    Info -- "no, or no info" --> Send["send upgrade_song_audio_source<br/>to audio_backfill"]
+    Send --> Wait["poll its result every 5 s"]
+    Wait --> Next
+    Mark --> Next
+```
+
+`upgrade_song_audio_source` in
+[jobs/audio_source_tasks.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/audio_source_tasks.py) runs on the
+audio worker, which takes from `audio_backfill` only when `audio` is empty, so songs people add
+go first and only one separation is on the GPU. It:
+
+1. Skips the song (`in_queue`) when it waits in an active session's queue, or (`busy`) when it
+   has a job in flight. A later `missing` run picks it up.
+2. Downloads into `{song_id}/.better_audio/` (`download_video(into=...)`, which leaves the song
+   row alone). If YouTube still gives only a combined file it stops there (`no_audio_only`).
+3. Separates with `three_track` into the same staging folder.
+4. Checks the queue again, then moves each new file over the old one with a rename, and removes
+   a stem the new separation didn't write. A file the TV is streaming keeps playing from the old
+   copy.
+5. Saves `audio_source_version`, `engine_type` and `duration`, and sends loudness and the
+   singing map with `force`.
+
+Lyrics and word timing are kept: it's the same video, so the singing happens at the same
+moments. A download or separation that fails raises, the staging folder is removed, and the
+song keeps its old files. The task is `acks_late` with `reject_on_worker_lost`, so an audio
+worker that stops mid-song gets the message back instead of losing it. When the enrichment
+worker stops while a song is on the audio worker, the run is interrupted; that song still
+finishes, but the resumed run counts it failed.
 
 ## How progress actually reaches the UI
 

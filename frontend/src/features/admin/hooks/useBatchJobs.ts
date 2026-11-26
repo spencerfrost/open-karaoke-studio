@@ -13,6 +13,7 @@ export type JobKind =
   | "lyrics_alignment"
   | "lrc_offset"
   | "long_lyric_lines"
+  | "audio_source"
   | "artist_credits";
 
 export type RunMode =

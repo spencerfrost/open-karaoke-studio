@@ -74,6 +74,12 @@ export const JOB_INFO: Record<JobKind, JobInfo> = {
       "Cuts lyric lines too long to be one line into lines a singer can read, where the singer pauses. A transcript's lines are cut past 12 words; an LRC from a lyrics site only past 20, since rap verses run long on purpose. Uses the word timing already stored, so it's quick and needs no GPU.",
     unit: ["song", "songs"],
   },
+  audio_source: {
+    name: "Re-download low-quality audio",
+    description:
+      "Downloads YouTube songs again whose audio came from a 360p video (about 96 kbps, nothing above 16 kHz) and separates them again, about a minute each on the GPU. Songs people add go first. A song waiting in a queue is left for a later run, and lyrics and their timing are kept. Songs already downloaded as audio only are just marked, without downloading.",
+    unit: ["song", "songs"],
+  },
   lyrics_alignment: {
     name: "Lyrics alignment",
     description:

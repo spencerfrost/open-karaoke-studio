@@ -36,7 +36,13 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 # The queues celery_workers.sh starts a worker for. A queue no worker answers
 # for means its jobs sit waiting.
-EXPECTED_QUEUES = ("audio", "enrichment", "lyrics", "lyrics_backfill")
+EXPECTED_QUEUES = (
+    "audio",
+    "audio_backfill",
+    "enrichment",
+    "lyrics",
+    "lyrics_backfill",
+)
 WORKER_PING_TIMEOUT_SECONDS = 1.0
 
 

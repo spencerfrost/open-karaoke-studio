@@ -13,7 +13,7 @@ from typing import Optional
 
 from celery.utils.log import get_task_logger
 
-from ._batch_runs import tracked_run
+from ._batch_runs import WorkerStopping, tracked_run
 from .celery_app import celery
 
 logger = get_task_logger(__name__)
@@ -601,3 +601,105 @@ def batch_rebuild_artist_credits(
     }
     logger.info("batch_rebuild_artist_credits: done — %s", summary)
     return summary
+
+
+# How often a low-quality audio run checks on the song the audio worker is on.
+AUDIO_SOURCE_POLL_SECONDS = 5.0
+
+
+def _upgrade_on_audio_worker(song_id: str) -> str:
+    """Send one song to the audio worker's backfill queue and wait for it.
+
+    Returns the task's outcome, or "error" when it raised. Waits as long as
+    the song takes, including behind songs people are adding; between checks
+    it stops if the worker is shutting down (the song itself carries on).
+    """
+    import time
+
+    from celery.result import AsyncResult
+
+    from ._batch_runs import worker_stopping
+    from .audio_source_tasks import AUDIO_BACKFILL_QUEUE
+
+    sent = celery.send_task(
+        "upgrade_song_audio_source", args=[song_id], queue=AUDIO_BACKFILL_QUEUE
+    )
+    result = AsyncResult(sent.id, app=celery)
+    while not result.ready():
+        if worker_stopping():
+            raise WorkerStopping()
+        time.sleep(AUDIO_SOURCE_POLL_SECONDS)
+    try:
+        if result.successful():
+            return str(result.result)
+        logger.warning(
+            "batch_upgrade_audio_source: song %s failed: %r", song_id, result.result
+        )
+        return "error"
+    finally:
+        result.forget()
+
+
+@celery.task(name="batch_upgrade_audio_source")
+def batch_upgrade_audio_source(
+    mode: str = "missing", run_id: Optional[int] = None
+) -> dict:
+    """Batch task: give songs whose audio came out of a video file better audio.
+
+    A song whose saved download info says it was already an audio-only
+    stream is only marked so. The rest go to the audio worker one at a time
+    (jobs/audio_source_tasks), on a queue it takes from only when no one is
+    adding a song, and this task waits for each before sending the next. A
+    song waiting in a session's queue is left for a later run.
+
+    A worker shutdown while a song is on the audio worker stops the run; the
+    song still finishes there, but the resumed run counts it failed.
+    """
+    from pathlib import Path
+
+    from app.config import get_config
+    from app.db.database import get_db_session
+    from app.repositories.song_repository import SongRepository
+    from app.services.processing_versions import AUDIO_SOURCE_VERSION
+
+    from .audio_source_tasks import saved_download_was_audio_only
+
+    library = Path(get_config().BASE_LIBRARY_DIR)
+    counts: dict[str, int] = {}
+
+    with tracked_run(run_id) as run:
+        song_ids = run.begin(lambda: _select("audio_source", mode))
+        logger.info(
+            "batch_upgrade_audio_source: %d songs (mode=%s)", len(song_ids), mode
+        )
+        for i, song_id in enumerate(run.each(song_ids), 1):
+            try:
+                if saved_download_was_audio_only(library / song_id):
+                    with get_db_session() as session:
+                        SongRepository(session).update(
+                            song_id, audio_source_version=AUDIO_SOURCE_VERSION
+                        )
+                    outcome = "already_audio_only"
+                else:
+                    outcome = _upgrade_on_audio_worker(song_id)
+            except WorkerStopping:
+                raise
+            except Exception:
+                logger.error(
+                    "batch_upgrade_audio_source: song %s failed",
+                    song_id,
+                    exc_info=True,
+                )
+                outcome = "error"
+            counts[outcome] = counts.get(outcome, 0) + 1
+            run.song_done(ok=outcome != "error")
+            if i % 25 == 0:
+                logger.info(
+                    "batch_upgrade_audio_source: %d/%d done %s",
+                    i,
+                    len(song_ids),
+                    counts,
+                )
+
+    logger.info("batch_upgrade_audio_source: done — %s", counts)
+    return {"processed": sum(counts.values()), **counts}

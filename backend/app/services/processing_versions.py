@@ -10,6 +10,10 @@ Add 1 when a change to a step should redo songs already processed.
 
 from sqlalchemy import or_
 
+# The downloaded audio itself (services/youtube_service.py download_video), set
+# by the download and the "Re-download low-quality audio" job (jobs/audio_source_tasks.py).
+# 1: a YouTube audio-only stream, not the soundtrack of a combined video file.
+AUDIO_SOURCE_VERSION = 1
 # services/audio.py detect_loudness
 LOUDNESS_VERSION = 1
 # services/singing_map.py measure_singing_map

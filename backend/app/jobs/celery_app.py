@@ -38,6 +38,7 @@ celery = Celery(
     backend=result_backend,
     include=[
         "app.jobs.audio_tasks",
+        "app.jobs.audio_source_tasks",
         "app.jobs.lyrics_tasks",
         "app.jobs.lyrics_line_tasks",
         "app.jobs.batch_tasks",
@@ -56,8 +57,8 @@ celery.conf.update(
     broker_connection_retry=True,
     broker_connection_retry_on_startup=True,
     # A worker on more than one queue always checks them in sorted order, so
-    # "lyrics" is emptied before "lyrics_backfill" (the default round-robin
-    # would interleave them).
+    # "audio" is emptied before "audio_backfill" and "lyrics" before
+    # "lyrics_backfill" (the default round-robin would interleave them).
     broker_transport_options={"queue_order_strategy": "sorted"},
     # What a song needs before it can be sung (separation, lyrics) has a queue
     # and a worker of its own; everything else waits on "enrichment" and can
@@ -65,6 +66,9 @@ celery.conf.update(
     task_routes={
         "process_youtube_job": {"queue": "audio"},
         "process_audio_job": {"queue": "audio"},
+        # Library-wide re-downloads: the audio worker takes these only when
+        # "audio" is empty (queue_order_strategy above).
+        "upgrade_song_audio_source": {"queue": "audio_backfill"},
         # Everything else defaults to the 'enrichment' queue
         "fetch_song_artwork": {"queue": "enrichment"},
         "detect_song_loudness": {"queue": "enrichment"},
@@ -88,6 +92,7 @@ celery.conf.update(
         "batch_rebuild_artist_credits": {"queue": "enrichment"},
         "batch_sweep_lrc_offsets": {"queue": "enrichment"},
         "batch_split_long_lyric_lines": {"queue": "enrichment"},
+        "batch_upgrade_audio_source": {"queue": "enrichment"},
         # Runs on the worker that aligned lyrics, after the song it's on.
         "release_gpu_memory": {"queue": "lyrics"},
     },

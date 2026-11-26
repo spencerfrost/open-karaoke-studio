@@ -15,6 +15,7 @@ from sqlalchemy.orm import Query, Session
 
 from app.db.models import BatchRun, DbAlbum, DbArtist, DbSong, DbSongArtist
 from app.services.processing_versions import (
+    AUDIO_SOURCE_VERSION,
     LOUDNESS_VERSION,
     SINGING_MAP_VERSION,
     VOCAL_RANGE_VERSION,
@@ -176,6 +177,18 @@ JOBS: dict[str, BatchJob] = {
                 DbSong.video_is_album_art.is_(None)
             ),
             song_task="detect_song_album_art_video",
+        ),
+        BatchJob(
+            kind="audio_source",
+            task_name="batch_upgrade_audio_source",
+            # Only "missing": a song with an audio-only download has nothing
+            # better to download until the version goes up.
+            modes=("missing",),
+            covered=_youtube_songs,
+            missing=lambda s: _youtube_songs(s).filter(
+                behind(DbSong.audio_source_version, AUDIO_SOURCE_VERSION)
+            ),
+            # Not at queue time: it replaces the files the TV is about to load.
         ),
         BatchJob(
             kind="fingerprint",

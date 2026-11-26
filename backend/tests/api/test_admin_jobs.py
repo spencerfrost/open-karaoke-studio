@@ -188,6 +188,7 @@ class TestListJobs:
             "artist_credits",
             "lrc_offset",
             "long_lyric_lines",
+            "audio_source",
         }
 
     def test_long_lyric_lines_counts_songs_with_a_line_too_long(self, client, db):
@@ -364,6 +365,7 @@ class TestWorkers:
         assert body["workers"] == ["audio@box", "enrichment@box"]
         assert body["queues"] == [
             {"queue": "audio", "workers": ["audio@box"]},
+            {"queue": "audio_backfill", "workers": []},
             {"queue": "enrichment", "workers": ["enrichment@box"]},
             {"queue": "lyrics", "workers": []},
             {"queue": "lyrics_backfill", "workers": []},
