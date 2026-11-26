@@ -14,6 +14,14 @@ export default defineConfig(({ mode }) => {
       react(),
       tailwindcss(),
       VitePWA({
+        // No service worker: it served cached copies of the app, so a deploy
+        // reached open phones and the stage only after an "Update now" reload.
+        // Without one, nginx's no-store index.html and hashed bundles mean any
+        // reload gets the current version, and a page already open (the stage
+        // mid-song) is never forced to reload. This ships a worker that removes
+        // itself and its caches from devices that installed the old one. The
+        // manifest stays, for Add to Home Screen.
+        selfDestroying: true,
         registerType: "prompt",
         includeAssets: [
           "favicon.ico",
@@ -48,36 +56,6 @@ export default defineConfig(({ mode }) => {
           ],
           categories: ["music", "entertainment", "multimedia"],
           lang: "en",
-        },
-        workbox: {
-          globPatterns: ["**/*.{js,css,html,ico,png,svg}"],
-          runtimeCaching: [
-            {
-              urlPattern: /^https:\/\/api\./i,
-              handler: "NetworkFirst",
-              options: {
-                cacheName: "api-cache",
-                networkTimeoutSeconds: 10,
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /\.(?:png|jpg|jpeg|svg|gif)$/,
-              handler: "CacheFirst",
-              options: {
-                cacheName: "images-cache",
-                expiration: {
-                  maxEntries: 60,
-                  maxAgeSeconds: 30 * 24 * 60 * 60, // 30 days
-                },
-              },
-            },
-          ],
-        },
-        devOptions: {
-          enabled: true,
         },
       }),
     ],

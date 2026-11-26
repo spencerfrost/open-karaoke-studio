@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/apiFetch";
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { sessionWebSocketService } from "../services/sessionWebSocketService";
@@ -233,7 +234,7 @@ export const useSessionStore = create<SessionState>()(
           // it every mount inserts another row and inflates device_count.
           const knownDeviceId = get().deviceId ?? readStoredHostDeviceId();
 
-          const response = await fetch("/api/sessions/my", {
+          const response = await apiFetch("/api/sessions/my", {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -339,7 +340,7 @@ export const useSessionStore = create<SessionState>()(
             headers["Authorization"] = `Bearer ${token}`;
           }
 
-          const response = await fetch("/api/sessions", {
+          const response = await apiFetch("/api/sessions", {
             method: "POST",
             headers,
             body: JSON.stringify({
@@ -413,7 +414,7 @@ export const useSessionStore = create<SessionState>()(
         try {
           const endpoint =
             codeOrId.length === 4 ? "join-by-code" : "join-by-id";
-          const response = await fetch(`/api/sessions/${endpoint}`, {
+          const response = await apiFetch(`/api/sessions/${endpoint}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -512,7 +513,7 @@ export const useSessionStore = create<SessionState>()(
           }
 
           // Use new validation API endpoint from Phase 1
-          const validationResponse = await fetch(
+          const validationResponse = await apiFetch(
             `/api/sessions/${sessionId}/validate`,
           );
           if (!validationResponse.ok) {
@@ -540,7 +541,7 @@ export const useSessionStore = create<SessionState>()(
 
           // Get full session info. The server derives is_host from the
           // account token, so a host whose token is gone is told "not host".
-          const response = await fetch(`/api/sessions/${sessionId}/info`, {
+          const response = await apiFetch(`/api/sessions/${sessionId}/info`, {
             headers: sessionMemberHeaders(sessionId, deviceId),
           });
           if (!response.ok) {
@@ -599,7 +600,7 @@ export const useSessionStore = create<SessionState>()(
         set({ isResumingAccountSession: true, recoveryError: null });
 
         try {
-          const response = await fetch("/api/sessions/my", {
+          const response = await apiFetch("/api/sessions/my", {
             headers: { Authorization: `Bearer ${token}` },
           });
           if (response.status === 401) {
@@ -667,7 +668,7 @@ export const useSessionStore = create<SessionState>()(
           }
 
           // Use new validation API endpoint from Phase 1
-          const validationResponse = await fetch(
+          const validationResponse = await apiFetch(
             `/api/sessions/${sessionId}/validate`,
           );
           if (!validationResponse.ok) {
@@ -694,7 +695,7 @@ export const useSessionStore = create<SessionState>()(
           }
 
           // Get full session info
-          const response = await fetch(`/api/sessions/${sessionId}/info`, {
+          const response = await apiFetch(`/api/sessions/${sessionId}/info`, {
             headers: sessionMemberHeaders(sessionId, deviceId),
           });
           if (!response.ok) {
@@ -749,7 +750,7 @@ export const useSessionStore = create<SessionState>()(
           // headers the request is rejected and this device stays listed as connected.
           const { deviceId } = get();
           const token = useAuthStore.getState().token;
-          const response = await fetch(`/api/sessions/${sessionId}/leave`, {
+          const response = await apiFetch(`/api/sessions/${sessionId}/leave`, {
             method: "POST",
             headers: {
               ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -800,7 +801,7 @@ export const useSessionStore = create<SessionState>()(
 
         try {
           const token = useAuthStore.getState().token;
-          const response = await fetch(`/api/sessions/${sessionId}`, {
+          const response = await apiFetch(`/api/sessions/${sessionId}`, {
             method: "DELETE",
             headers: token ? { Authorization: `Bearer ${token}` } : {},
           });
@@ -824,7 +825,7 @@ export const useSessionStore = create<SessionState>()(
         if (!sessionId) return;
 
         try {
-          const response = await fetch(`/api/sessions/${sessionId}/info`, {
+          const response = await apiFetch(`/api/sessions/${sessionId}/info`, {
             headers: sessionMemberHeaders(sessionId, deviceId),
           });
           if (!response.ok) {

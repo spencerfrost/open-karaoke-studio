@@ -1,6 +1,7 @@
 /**
  * Queue-related API services
  */
+import { apiFetch } from "@/lib/apiFetch";
 import { useApiQuery, useApiMutation, getAuthHeaders } from "./useApi";
 import type {
   UseQueryOptions,
@@ -142,7 +143,7 @@ export function useRemoveFromKaraokeQueue(
   return useMutation<{ success: boolean }, Error, string, unknown>({
     mutationFn: async (id: string) => {
       const url = `/api/karaoke-queue/${id}${sessionCode ? `?session_code=${sessionCode}` : ""}`;
-      const response = await fetch(url, {
+      const response = await apiFetch(url, {
         method: "DELETE",
         headers: { ...getAuthHeaders() },
       });
@@ -175,7 +176,7 @@ export function usePlayFromKaraokeQueue(
   return useMutation<QueuePlayResponse, Error, string, unknown>({
     mutationFn: async (id: string) => {
       const url = `/api/karaoke-queue/${id}/play${sessionCode ? `?session_code=${sessionCode}` : ""}`;
-      const response = await fetch(url, {
+      const response = await apiFetch(url, {
         method: "POST",
         headers: { ...getAuthHeaders() },
       });

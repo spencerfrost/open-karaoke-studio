@@ -1,6 +1,7 @@
 /**
  * Upload-related API services
  */
+import { apiFetch } from "@/lib/apiFetch";
 import { useMutation } from "@tanstack/react-query";
 import { uploadFile } from "@/hooks/api/useApi";
 import { createLogger } from "@/lib/logger";
@@ -62,7 +63,7 @@ export function useProcessYouTubeVideo(
     unknown
   >({
     mutationFn: async ({ youtubeUrl, metadata }) => {
-      const response = await fetch(`/api/process-youtube`, {
+      const response = await apiFetch(`/api/process-youtube`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: youtubeUrl, ...metadata }),
@@ -99,7 +100,7 @@ export function useCancelProcessing(
 ) {
   return useMutation<{ success: boolean }, Error, string, unknown>({
     mutationFn: async (taskId: string) => {
-      const response = await fetch(`/api/jobs/${taskId}/cancel`, {
+      const response = await apiFetch(`/api/jobs/${taskId}/cancel`, {
         method: "POST",
       });
       if (!response.ok) {
@@ -134,7 +135,7 @@ export function useDismissJob(
 ) {
   return useMutation<{ success: boolean }, Error, string, unknown>({
     mutationFn: async (taskId: string) => {
-      const response = await fetch(`/api/jobs/${taskId}/dismiss`, {
+      const response = await apiFetch(`/api/jobs/${taskId}/dismiss`, {
         method: "POST",
       });
       if (!response.ok) {

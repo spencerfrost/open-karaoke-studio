@@ -12,7 +12,7 @@ Everything a browser loads, from `main.tsx` down to the pages, and which slice o
 flowchart TB
     subgraph Boot["main.tsx → App.tsx"]
         QC["QueryClientProvider<br/><i>TanStack Query, default options</i>"]
-        App["App<br/><i>useJobsSync() · Toaster · PWAUpdatePrompt</i>"]
+        App["App<br/><i>useJobsSync() · Toaster · ConnectionNotice</i>"]
         Router["BrowserRouter"]
         SP["SessionProvider<br/><i>recovers the session once at boot</i>"]
         Routes["AppRoutes"]
@@ -70,8 +70,12 @@ Three things in that tree run before any page does:
 - **`SessionProvider`** restores a stored session before rendering anything. While it works,
   `sessionStore.isRecovering` is true and both route guards show a "Recovering session..."
   spinner instead of redirecting. That's the sessions slice's.
-- **`PWAUpdatePrompt`** shows an undismissable "Update available" dialog when the service worker
-  has a new build. The only way out is the Update button.
+- **`ConnectionNotice`** shows "Reconnecting…" while the server is out of reach (see
+  [Riding over a restart](#riding-over-a-restart)).
+- **No service worker.** `vite-plugin-pwa` runs with `selfDestroying: true`: it keeps the manifest
+  (Add to Home Screen) and ships a `sw.js` that unregisters itself and clears its caches on any
+  device that has an older one. Pages are never served from a cache, so a reload always gets the
+  current build, and an open page keeps its build until it reloads.
 
 ## Where the code lives
 
@@ -419,12 +423,14 @@ flowchart LR
         UF2["uploadFile (unused)"]
         DF2["downloadFile (unused)"]
     end
-    Raw["~40 raw fetch() calls<br/><i>sessionStore, useSongs, usePlaybackStateStore,<br/>uploadService, useKaraokeQueue, …</i>"]
+    Raw["~40 direct calls<br/><i>sessionStore, useSongs, usePlaybackStateStore,<br/>uploadService, useKaraokeQueue, …</i>"]
+    AF["lib/apiFetch.ts<br/>apiFetch()"]
 
     G & S --> H & X & UA
     U --> H
     PL --> AR
     Raw -. "some use getAuthHeaders" .-> H
+    G & S & AR & Raw --> AF
 ```
 
 **[useApi.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/hooks/api/useApi.ts)** is the real client:
@@ -441,6 +447,29 @@ flowchart LR
 playlist uses it (`sessionStore` and `useSessionPlaylist`). `apiRequest` adds no auth headers of
 its own, so its two playlist calls pass the host's token themselves, and it reads `data.error` for
 messages, so a FastAPI `detail` never reaches the user.
+
+## Riding over a restart
+
+Every request to the server goes through
+[`apiFetch`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/lib/apiFetch.ts),
+a `fetch` that retries for up to 20 seconds while the API is unreachable. A deploy that recreates
+the API container leaves a few seconds where nginx answers 502.
+
+| Request | Retried on | Why |
+|---|---|---|
+| Reads (GET, HEAD) | network error, 502, 504 | Safe to repeat |
+| Actions (POST, PUT, PATCH, DELETE) | 502 only | nginx couldn't connect, so the request never reached the API. After a network error or a 504 the API may have done it, and queueing a song twice is worse than a failed tap |
+
+503 is never retried: the API sends it itself ("every demo seat is taken", "couldn't reach
+YouTube"). After 20 seconds the last response or error comes back as plain `fetch` would have
+returned it. Delays between attempts are 0.5, 1, 2, then 3 s.
+
+While any request is retrying, or the session WebSocket has dropped and is reconnecting,
+[`connectionStore`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/connectionStore.ts)
+says so and
+[`ConnectionNotice`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/components/ConnectionNotice.tsx)
+shows a "Reconnecting…" pill at the top of every page, after 1.5 s so a quick reconnect shows
+nothing.
 
 ## Settings
 

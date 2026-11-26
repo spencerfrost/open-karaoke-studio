@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/apiFetch";
 import { useCallback } from "react";
 import {
   apiGet,
@@ -59,7 +60,7 @@ export function useSongs() {
 
     // Use a custom query function that handles different response formats
     const queryFn = async () => {
-      const response = await fetch(`/api/${queryString}`, {
+      const response = await apiFetch(`/api/${queryString}`, {
         headers: { ...getAuthHeaders() },
         credentials: "include",
       });
@@ -193,7 +194,7 @@ export function useSongs() {
         mutationFn: async (data) => {
           const { id, ...updates } = data;
           const url = formatUrl("songs/:id", { id });
-          const response = await fetch(`/api/${url}`, {
+          const response = await apiFetch(`/api/${url}`, {
             method: "PATCH",
             headers: {
               "Content-Type": "application/json",
@@ -266,7 +267,7 @@ export function useSongs() {
         mutationFn: async (data) => {
           const { id, ...metadata } = data;
           const url = formatUrl("songs/:id/metadata", { id });
-          const response = await fetch(`/api/${url}`, {
+          const response = await apiFetch(`/api/${url}`, {
             method: "PATCH",
             headers: {
               "Content-Type": "application/json",
@@ -340,7 +341,7 @@ export function useSongs() {
       mutationFn: async (data) => {
         const { id, ...metadata } = data;
         const url = formatUrl("songs/:id/metadata/youtube", { id });
-        const response = await fetch(`/api/${url}`, {
+        const response = await apiFetch(`/api/${url}`, {
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",
@@ -397,7 +398,7 @@ export function useSongs() {
           !!token,
           token?.substring(0, 20),
         );
-        const response = await fetch(`/api/${url}`, {
+        const response = await apiFetch(`/api/${url}`, {
           method: "DELETE",
           headers: {
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -444,7 +445,7 @@ export function useSongs() {
       mutationFn: async (data) => {
         const { id, engine_type } = data;
         const token = useAuthStore.getState().token;
-        const response = await fetch(`/api/songs/${id}/reprocess`, {
+        const response = await apiFetch(`/api/songs/${id}/reprocess`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -478,7 +479,7 @@ export function useSongs() {
     >("songs/reprocess-all", "post", {
       mutationFn: async () => {
         const token = useAuthStore.getState().token;
-        const response = await fetch(`/api/songs/reprocess-all`, {
+        const response = await apiFetch(`/api/songs/reprocess-all`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -620,7 +621,7 @@ export function useSongs() {
    */
   const fetchAudioBuffer = useCallback(
     async (url: string): Promise<ArrayBuffer> => {
-      const response = await fetch(url);
+      const response = await apiFetch(url);
       if (!response.ok) throw new Error("Failed to fetch audio file");
       return await response.arrayBuffer();
     },
@@ -659,7 +660,7 @@ export function useSongs() {
  */
 async function downloadFile(endpoint: string, filename: string): Promise<void> {
   try {
-    const response = await fetch(endpoint, {
+    const response = await apiFetch(endpoint, {
       method: "POST",
     });
 

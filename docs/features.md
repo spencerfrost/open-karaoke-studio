@@ -769,6 +769,8 @@ How it works: [Sessions, Queue & Realtime](/domains/sessions-realtime).
   - "Exit stage → Keep it running" leaves stage mode without ending anything
   - If the host's connection drops, the session waits 30 seconds for it to come back, which
     covers a page refresh or a Wi-Fi blip
+  - When the server is briefly out of reach (an update being deployed), every screen shows
+    "Reconnecting…" and taps go through once it's back; a song already playing keeps playing
   - Sessions expire after the host's chosen length (8 hours by default)
   - Ended sessions are kept for the recap and history, and deleted after 7 days
   - Leaving on one device only removes that device

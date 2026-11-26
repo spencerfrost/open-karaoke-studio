@@ -8,7 +8,7 @@ import { MiniPlayer } from "./components/player/MiniPlayer";
 import { useJobsSync } from "./hooks/useJobsSync";
 import { useApplyTheme } from "./hooks/useApplyTheme";
 import { useKeepSignedIn } from "./hooks/useKeepSignedIn";
-import { PWAUpdatePrompt } from "./components/PWAUpdatePrompt";
+import { ConnectionNotice } from "./components/ConnectionNotice";
 import { PhonePresence } from "./features/session";
 
 const App: React.FC = () => {
@@ -19,7 +19,7 @@ const App: React.FC = () => {
   return (
     <>
       <Toaster />
-      <PWAUpdatePrompt />
+      <ConnectionNotice />
       <Router>
         <SessionProvider>
           <AppRoutes />

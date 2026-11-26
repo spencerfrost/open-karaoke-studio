@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/apiFetch";
 import React, { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Song } from "@/types/Song";
@@ -68,7 +69,7 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({ song, onDone }) => {
 
   const analyzeVocalRangeMutation = useMutation({
     mutationFn: async () => {
-      const res = await fetch(`/api/songs/${song.id}/analyze-vocal-range`, {
+      const res = await apiFetch(`/api/songs/${song.id}/analyze-vocal-range`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -87,7 +88,7 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({ song, onDone }) => {
 
   const skipMutation = useMutation({
     mutationFn: async () => {
-      const res = await fetch(`/api/songs/${song.id}/skip-fingerprint`, {
+      const res = await apiFetch(`/api/songs/${song.id}/skip-fingerprint`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
       });

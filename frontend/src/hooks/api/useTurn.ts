@@ -9,6 +9,7 @@
  * computes and answers 409 if it has already moved on, so a phone and the TV
  * acting at the same moment settle on one outcome instead of both landing.
  */
+import { apiFetch } from "@/lib/apiFetch";
 import { useMutation } from "@tanstack/react-query";
 import { getAuthHeaders } from "./useApi";
 import type { SessionPerformer } from "@/types/SessionPerformer";
@@ -49,7 +50,7 @@ async function postTurn<T = SessionPerformer>(
   url: string,
   body: Record<string, unknown>,
 ): Promise<T> {
-  const response = await fetch(url, {
+  const response = await apiFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...getAuthHeaders() },
     body: JSON.stringify(body),

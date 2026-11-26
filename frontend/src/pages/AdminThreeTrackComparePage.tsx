@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/apiFetch";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Pause, Play, TestTube2 } from "lucide-react";
@@ -120,7 +121,7 @@ async function fetchArrayBufferWithTimeout(
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       cache: "reload",
       signal: controller.signal,
     });
@@ -616,7 +617,7 @@ const AdminThreeTrackComparePage: React.FC = () => {
 
     const loadManifest = async () => {
       try {
-        const response = await fetch("/three-track-compare/manifest.json", {
+        const response = await apiFetch("/three-track-compare/manifest.json", {
           cache: "reload",
         });
         if (!response.ok) {

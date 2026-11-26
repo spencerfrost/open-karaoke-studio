@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/apiFetch";
 import { create } from "zustand";
 import { useAudioControlsStore } from "./useAudioControlsStore";
 import { getAudioOutputs, useSettingsStore } from "./useSettingsStore";
@@ -417,11 +418,11 @@ export const usePlaybackStateStore = create<PlaybackStateState>((set, get) => {
         // unauthenticated (so <audio> elements can load it directly), so these
         // carry no Authorization header.
         const [instArr, vocArr] = await Promise.all([
-          fetch(instrumentalUrl, { cache: "reload" }).then((r) => {
+          apiFetch(instrumentalUrl, { cache: "reload" }).then((r) => {
             if (!r.ok) throw new Error(`fetch failed with status ${r.status}`);
             return r.arrayBuffer();
           }),
-          fetch(vocalUrl, { cache: "reload" }).then((r) => {
+          apiFetch(vocalUrl, { cache: "reload" }).then((r) => {
             if (!r.ok) throw new Error(`fetch failed with status ${r.status}`);
             return r.arrayBuffer();
           }),
@@ -431,7 +432,7 @@ export const usePlaybackStateStore = create<PlaybackStateState>((set, get) => {
         let backingVocalArr: ArrayBuffer | null = null;
         if (backingVocalUrl) {
           try {
-            const resp = await fetch(backingVocalUrl, { cache: "reload" });
+            const resp = await apiFetch(backingVocalUrl, { cache: "reload" });
             if (resp.ok) {
               backingVocalArr = await resp.arrayBuffer();
             }

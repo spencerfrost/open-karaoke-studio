@@ -6,6 +6,7 @@
  * - Real-time session synchronization
  */
 
+import { useConnectionStore } from "@/stores/connectionStore";
 import { createLogger } from "@/lib/logger";
 import { useAuthStore } from "@/stores/authStore";
 import type { PerformerPresence } from "@/types/Presence";
@@ -205,6 +206,9 @@ class SessionWebSocketService {
           `Session WebSocket rejected: ${event.reason}. Not reconnecting.`,
         );
       } else if (event.code !== 1000) {
+        // An unexpected drop (a deploy restarting the API, a network blip):
+        // show "Reconnecting…" until the server admits us again.
+        useConnectionStore.getState().setSessionSocketDown(true);
         this.scheduleReconnect();
       }
     };
@@ -225,6 +229,7 @@ class SessionWebSocketService {
           // Reset backoff only once the server has admitted us. Resetting on open
           // turns a socket that opens and then drops into a ~1s reconnect loop.
           this.reconnectAttempts = 0;
+          useConnectionStore.getState().setSessionSocketDown(false);
         }
 
         // Never let an authority failure pass silently - this class of bug went
@@ -491,6 +496,7 @@ class SessionWebSocketService {
 
     this.isConnected = false;
     this.reconnectAttempts = 0;
+    useConnectionStore.getState().setSessionSocketDown(false);
     this.currentSessionId = null;
     this.memberDeviceId = null;
     this.deviceId = null; // cleared until next session_connected

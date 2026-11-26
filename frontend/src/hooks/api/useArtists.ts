@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/apiFetch";
 import { useQuery } from "@tanstack/react-query";
 import { getAuthHeaders, handleUnauthorized } from "./useApi";
 
@@ -57,10 +58,10 @@ export function useArtists({
     if (search.trim()) params.set("search", search);
 
     const [artistsRes, showsRes] = await Promise.all([
-      fetch(`/api/songs/artists?${params.toString()}`, {
+      apiFetch(`/api/songs/artists?${params.toString()}`, {
         headers: { ...getAuthHeaders() },
       }),
-      fetch(`/api/songs/shows?${params.toString()}`, {
+      apiFetch(`/api/songs/shows?${params.toString()}`, {
         headers: { ...getAuthHeaders() },
       }),
     ]);

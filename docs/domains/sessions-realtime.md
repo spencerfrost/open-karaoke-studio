@@ -245,7 +245,10 @@ branch of the session endpoint:
   `HOST_DISCONNECT_GRACE_SECONDS = 30`, stored in `session_termination_tasks[session_id]`.
 - If any connection authenticates as the owner before the 30 seconds run out, the task is
   cancelled. The client re-sends `authenticate` on every socket open, and its reconnect backoff
-  starts at 1 s, so a page refresh or a Wi-Fi blip is covered.
+  starts at 1 s, so a page refresh, a Wi-Fi blip or a deploy restarting the API is covered. A
+  restart also loses `session_termination_tasks` with the old process, so it never ends a
+  session. While an unexpected drop (any close but 1000 or 1008) is reconnecting, the page shows
+  "Reconnecting…" (`connectionStore.sessionSocketDown`, cleared on the next `session_connected`).
 - If the 30 seconds expire, the session is **deactivated, not deleted**: rows, queue, roster and
   playback state all stay. Every socket in the room gets `session_ended` and is closed.
 

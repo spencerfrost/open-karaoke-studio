@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/apiFetch";
 import { useState } from "react";
 import { createLogger } from "@/lib/logger";
 import { getAuthHeaders } from "./useApi";
@@ -58,7 +59,7 @@ export function useLyricsSearch() {
       }).toString();
       let response;
       try {
-        response = await fetch(`${endpoint}?${queryString}`, {
+        response = await apiFetch(`${endpoint}?${queryString}`, {
           headers: { ...getAuthHeaders() },
         });
       } catch (fetchError) {

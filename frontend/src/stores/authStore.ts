@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/apiFetch";
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { toast } from "sonner";
@@ -113,7 +114,7 @@ export const useAuthStore = create<AuthState>()(
       isAuthenticated: false,
 
       login: async (username: string, password: string) => {
-        const response = await fetch("/api/users/login", {
+        const response = await apiFetch("/api/users/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ username, password }),
@@ -130,7 +131,7 @@ export const useAuthStore = create<AuthState>()(
       },
 
       startDemo: async () => {
-        const response = await fetch("/api/demo/start", { method: "POST" });
+        const response = await apiFetch("/api/demo/start", { method: "POST" });
 
         if (!response.ok) {
           const data = await response.json().catch(() => null);
@@ -175,7 +176,7 @@ export const useAuthStore = create<AuthState>()(
 
         let response: Response;
         try {
-          response = await fetch("/api/users/refresh", {
+          response = await apiFetch("/api/users/refresh", {
             method: "POST",
             headers: { Authorization: `Bearer ${token}` },
           });

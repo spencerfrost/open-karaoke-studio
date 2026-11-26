@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/apiFetch";
 import {
   useQuery,
   useMutation,
@@ -34,7 +35,7 @@ export function handleUnauthorized(response: Response): void {
 
 // --- Helper function for GET requests ---
 export const apiGet = async <T>(url: string): Promise<T> => {
-  const response = await fetch(`/api/${url}`, {
+  const response = await apiFetch(`/api/${url}`, {
     headers: { ...getAuthHeaders() },
     credentials: "include",
   });
@@ -98,7 +99,7 @@ export const apiSend = async <T, V>(
   method: string,
   data: V | null = null,
 ): Promise<T> => {
-  const response = await fetch(`/api/${url}`, {
+  const response = await apiFetch(`/api/${url}`, {
     method: method.toUpperCase(),
     headers: {
       "Content-Type": "application/json",
@@ -220,7 +221,7 @@ export const uploadFile = async <T>(
     });
   }
 
-  const response = await fetch(`/api/${url}`, {
+  const response = await apiFetch(`/api/${url}`, {
     method: "POST",
     headers: { ...getAuthHeaders() },
     body: formData,

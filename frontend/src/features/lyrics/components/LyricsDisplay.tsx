@@ -4,6 +4,7 @@
  * Optimized for performance with smooth scrolling and proper accessibility
  */
 
+import { apiFetch } from "@/lib/apiFetch";
 import React, { memo, useState, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Search, FileText, Mic2, Loader2 } from "lucide-react";
@@ -77,7 +78,7 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = memo(
           throw new Error("Missing song ID");
         }
 
-        const response = await fetch(`/api/lyrics/songs/${songId}/align`, {
+        const response = await apiFetch(`/api/lyrics/songs/${songId}/align`, {
           method: "POST",
           headers: { ...getAuthHeaders() },
           credentials: "include",

@@ -2,6 +2,7 @@
  * React hook for real-time job updates via WebSocket
  */
 
+import { apiFetch } from "@/lib/apiFetch";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { jobsWebSocketService } from "../../services/jobsWebSocketService";
@@ -351,7 +352,7 @@ export function useJobStatusWebSocket(jobId: string) {
       if (!jobId) return;
 
       try {
-        const response = await fetch(`/api/jobs/${jobId}`);
+        const response = await apiFetch(`/api/jobs/${jobId}`);
         if (!response.ok) {
           throw new Error(`HTTP error! Status: ${response.status}`);
         }
