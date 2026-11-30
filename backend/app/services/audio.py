@@ -424,7 +424,7 @@ def save_stem(
                 tensor,
                 str(path),
                 separator_samplerate,
-                int(config.MP3_BITRATE),
+                config.MP3_BITRATE_KBPS,
                 "rescale",
                 16,
                 False,

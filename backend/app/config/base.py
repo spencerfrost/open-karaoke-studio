@@ -49,7 +49,9 @@ class BaseConfig:
     # Audio processing. Fixed, not per machine: dev and prod share one library,
     # and every song's stems should come from the same model and bitrate.
     DEMUCS_MODEL = "htdemucs_ft"
-    MP3_BITRATE = "320"
+    # In kbps. pydub/ffmpeg take it as "<n>k"; a bare "320" means 320 bit/s,
+    # which LAME rejects and silently replaces with 128k.
+    MP3_BITRATE_KBPS = 320
     # Mixed precision on the Roformer passes (1.5-1.9x faster) and the three-track
     # Demucs pass (~15% faster); inaudible change
     SEPARATION_USE_AUTOCAST = True

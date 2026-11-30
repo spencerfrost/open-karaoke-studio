@@ -106,7 +106,7 @@ def separate_with_three_track(
     temp_dir.mkdir(exist_ok=True)
 
     config = get_config()
-    bitrate = config.MP3_BITRATE
+    bitrate = f"{config.MP3_BITRATE_KBPS}k"
     vocals_final = file_management.get_vocals_path_stem(song_dir).with_suffix(".mp3")
     backing_vocals_final = file_management.get_backing_vocals_path_stem(
         song_dir

@@ -1,3 +1,5 @@
+import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -5,7 +7,9 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 import torch
+from pydub import AudioSegment
 
+from app.config import get_config
 from app.services.separation_engines import roformer_loader, three_track
 
 
@@ -15,7 +19,7 @@ def _config(**overrides):
         "SEPARATION_TORCH_COMPILE": True,
         "THREE_TRACK_DENOISE": True,
         "DEMUCS_MODEL": "htdemucs_ft",
-        "MP3_BITRATE": "320",
+        "MP3_BITRATE_KBPS": 320,
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -319,3 +323,36 @@ def test_three_track_demucs_overlap(monkeypatch, tmp_path, stub_pipeline):
 def test_demucs_autocast_only_on_cuda_when_enabled(device, enabled, autocast):
     ctx = three_track._demucs_autocast(device, enabled)
     assert isinstance(ctx, torch.autocast) is autocast
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_stems_are_encoded_at_the_configured_bitrate(tmp_path):
+    """A bare "320" reaches ffmpeg as 320 bit/s and LAME quietly writes 128k."""
+    wav_path = tmp_path / "stem.wav"
+    noise = np.random.default_rng(0).integers(-8000, 8000, (44100 * 2, 2))
+    AudioSegment(
+        noise.astype(np.int16).tobytes(), frame_rate=44100, sample_width=2, channels=2
+    ).export(str(wav_path), format="wav")
+    mp3_path = tmp_path / "stem.mp3"
+    kbps = get_config().MP3_BITRATE_KBPS
+
+    three_track._export_mp3(wav_path, mp3_path, f"{kbps}k")
+
+    stream_bit_rate = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=bit_rate",
+            "-of",
+            "csv=p=0",
+            str(mp3_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert int(stream_bit_rate) == kbps * 1000
