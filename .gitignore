@@ -60,6 +60,7 @@ pnpm-debug.log
 karaoke_library
 backend/reports/
 backend/logs/
+/logs/
 pipeline_timing.jsonl
 frontend/dev-dist/
 frontend/public/dev-dist/
