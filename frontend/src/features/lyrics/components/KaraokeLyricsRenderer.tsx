@@ -186,6 +186,68 @@ function getCenteredScrollTop(
   );
 }
 
+/**
+ * A line held in place on screen across a change to the lyrics: which line,
+ * and how far its top sits below the top of the scrolled view.
+ */
+interface ScrollAnchor {
+  index: number;
+  timestamp: number;
+  lineCount: number;
+  offset: number;
+}
+
+/** The line nearest the middle of the view, as an anchor. */
+function captureScrollAnchor(
+  container: HTMLDivElement,
+  lineElements: (HTMLDivElement | null)[],
+  lines: ParsedLine[],
+): ScrollAnchor | null {
+  const middle = container.scrollTop + container.clientHeight / 2;
+  let best: ScrollAnchor | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < lines.length; i++) {
+    const element = lineElements[i];
+    if (!element) continue;
+    const distance = Math.abs(
+      element.offsetTop + element.clientHeight / 2 - middle,
+    );
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = {
+        index: i,
+        timestamp: lines[i].timestamp,
+        lineCount: lines.length,
+        offset: element.offsetTop - container.scrollTop,
+      };
+    }
+  }
+  return best;
+}
+
+/**
+ * Where an anchored line is in a new set of lyrics. The same number of lines
+ * means the same lyrics edited or retimed, so the line keeps its place in the
+ * list; otherwise the lyrics were replaced and the nearest time is the match.
+ */
+export function findAnchorLineIndex(
+  lines: ParsedLine[],
+  anchor: Pick<ScrollAnchor, "index" | "timestamp" | "lineCount">,
+): number | null {
+  if (lines.length === 0) return null;
+  if (lines.length === anchor.lineCount) return anchor.index;
+  let best = 0;
+  for (let i = 1; i < lines.length; i++) {
+    if (
+      Math.abs(lines[i].timestamp - anchor.timestamp) <
+      Math.abs(lines[best].timestamp - anchor.timestamp)
+    ) {
+      best = i;
+    }
+  }
+  return best;
+}
+
 function getProgress(elapsed: number, duration: number): number {
   return Math.max(0, Math.min(1, elapsed / duration));
 }
@@ -429,6 +491,13 @@ interface InstrumentalStyleConfig {
 interface KaraokeLyricsRendererProps {
   parsedData: ParsedLrcData;
   currentTime: number; // seconds
+  /**
+   * Whether the song is playing. Playing, the view follows the active line;
+   * paused, it stays where it is, even when the lyrics change under it.
+   */
+  isPlaying: boolean;
+  /** A different song starts at the top; the same song keeps its place. */
+  songId?: string;
   lyricsSize: "small" | "medium" | "large";
   lyricsOffset: number; // milliseconds
   instrumentalStyle?: InstrumentalStyleConfig;
@@ -439,6 +508,8 @@ interface KaraokeLyricsRendererProps {
 const KaraokeLyricsRenderer: React.FC<KaraokeLyricsRendererProps> = ({
   parsedData,
   currentTime,
+  isPlaying,
+  songId,
   lyricsSize,
   lyricsOffset,
   instrumentalStyle = {},
@@ -457,51 +528,49 @@ const KaraokeLyricsRenderer: React.FC<KaraokeLyricsRendererProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
 
-  // User scroll detection - temporarily disable auto-scroll when user scrolls manually
+  // Scrolling by hand pauses following the active line for a few seconds.
+  // Only real input counts: a scroll event can't tell the user from our own
+  // smooth scrolls, which outlast any fixed grace period.
   const [isUserScrolling, setIsUserScrolling] = useState(false);
   const userScrollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
-  const lastAutoScrollTimeRef = useRef<number>(0);
 
-  // Reset scroll position and user scroll state when lyrics change (new song)
-  useLayoutEffect(() => {
-    // Reset user scrolling state
-    setIsUserScrolling(false);
-    if (userScrollTimeoutRef.current) {
-      clearTimeout(userScrollTimeoutRef.current);
-      userScrollTimeoutRef.current = null;
-    }
-
-    // Reset scroll position to top
-    if (containerRef.current) {
-      containerRef.current.scrollTop = 0;
-    }
-
-    // Reset line refs array for new lyrics
-    lineRefs.current = [];
-  }, [parsedData]);
-
-  // Handle user scroll - detect manual scrolling and temporarily disable auto-scroll
-  const handleScroll = useCallback(() => {
-    // If this scroll happened very recently after an auto-scroll, ignore it
-    const timeSinceAutoScroll = Date.now() - lastAutoScrollTimeRef.current;
-    if (timeSinceAutoScroll < 100) {
-      return;
-    }
-
-    // User is scrolling manually
+  const handleUserScroll = useCallback(() => {
     setIsUserScrolling(true);
-
-    // Clear any existing timeout
     if (userScrollTimeoutRef.current) {
       clearTimeout(userScrollTimeoutRef.current);
     }
-
-    // Re-enable auto-scroll after 3 seconds of no user scrolling
     userScrollTimeoutRef.current = setTimeout(() => {
       setIsUserScrolling(false);
     }, 3000);
+  }, []);
+
+  // The line in the middle of the view, kept current on every scroll, so a
+  // change to the lyrics can put it back where it was.
+  const linesRef = useRef(parsedData.lines);
+  useLayoutEffect(() => {
+    linesRef.current = parsedData.lines;
+  }, [parsedData.lines]);
+  const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
+
+  const handleScroll = useCallback(() => {
+    if (!containerRef.current) return;
+    scrollAnchorRef.current = captureScrollAnchor(
+      containerRef.current,
+      lineRefs.current,
+      linesRef.current,
+    );
+  }, []);
+
+  /** Put the anchored line back where it was on screen. */
+  const restoreScrollAnchor = useCallback(() => {
+    const container = containerRef.current;
+    const anchor = scrollAnchorRef.current;
+    if (!container || !anchor) return;
+    const index = findAnchorLineIndex(linesRef.current, anchor);
+    const element = index === null ? null : lineRefs.current[index];
+    if (element) container.scrollTop = element.offsetTop - anchor.offset;
   }, []);
 
   // Find current line index (across ALL lines, including blanks)
@@ -524,24 +593,25 @@ const KaraokeLyricsRenderer: React.FC<KaraokeLyricsRendererProps> = ({
     );
   }, [parsedData.lines, currentLineIndex]);
 
+  /** Centre the active line, unless the user has the view. True if it did. */
   const scrollActiveLine = useCallback(
-    (behavior: ScrollBehavior) => {
+    (behavior: ScrollBehavior): boolean => {
       if (
         isUserScrolling ||
         isFixingLine ||
         currentLineIndex === -1 ||
         !containerRef.current
       )
-        return;
+        return false;
 
       const lineElement = lineRefs.current[currentLineIndex];
-      if (!lineElement) return;
+      if (!lineElement) return false;
 
-      lastAutoScrollTimeRef.current = Date.now();
       containerRef.current.scrollTo({
         top: getCenteredScrollTop(containerRef.current, lineElement),
         behavior,
       });
+      return true;
     },
     [currentLineIndex, isUserScrolling, isFixingLine],
   );
@@ -630,17 +700,76 @@ const KaraokeLyricsRenderer: React.FC<KaraokeLyricsRendererProps> = ({
     return byLine;
   }, [parsedData.instrumentalIntervals, parsedData.lines]);
 
-  // Auto-scroll to center the active line. Line sizing is not transitioned,
-  // so by the time this runs the new active line is already at its final
-  // height and getCenteredScrollTop measures the position it will keep.
-  useLayoutEffect(() => {
-    scrollActiveLine("smooth");
-  }, [scrollActiveLine]);
+  // Where the view goes after a commit. Line sizing is not transitioned, so
+  // by the time this runs the new active line is already at its final height
+  // and getCenteredScrollTop measures the position it will keep.
+  //
+  // - A different song (or the first render) starts at the top.
+  // - New lyrics for the same song (a fixed line, a saved timing offset,
+  //   replaced lyrics): playing, jump straight to the active line in them;
+  //   paused, or while the user has the view, the line that was in the middle
+  //   stays exactly where it was.
+  // - Otherwise follow the active line: always when it moves (playback, a
+  //   seek), and while playing whenever following resumes (play pressed, a
+  //   fix closed, hand scrolling over). Paused, the view stays put.
+  const followedRef = useRef<{
+    songId: string | undefined;
+    lines: ParsedLine[];
+    lineIndex: number;
+  } | null>(null);
 
-  const scrollActiveLineRef = useRef(scrollActiveLine);
   useLayoutEffect(() => {
-    scrollActiveLineRef.current = scrollActiveLine;
-  }, [scrollActiveLine]);
+    const container = containerRef.current;
+    const previous = followedRef.current;
+    followedRef.current = {
+      songId,
+      lines: parsedData.lines,
+      lineIndex: currentLineIndex,
+    };
+    if (!container) return;
+
+    if (!previous || previous.songId !== songId) {
+      setIsUserScrolling(false);
+      if (userScrollTimeoutRef.current) {
+        clearTimeout(userScrollTimeoutRef.current);
+        userScrollTimeoutRef.current = null;
+      }
+      lineRefs.current.length = parsedData.lines.length;
+      scrollAnchorRef.current = null;
+      container.scrollTop = 0;
+      scrollActiveLine("instant");
+      return;
+    }
+
+    if (previous.lines !== parsedData.lines) {
+      lineRefs.current.length = parsedData.lines.length;
+      if (isPlaying && scrollActiveLine("instant")) return;
+      restoreScrollAnchor();
+      return;
+    }
+
+    if (previous.lineIndex !== currentLineIndex || isPlaying) {
+      scrollActiveLine("smooth");
+    }
+  }, [
+    songId,
+    parsedData.lines,
+    currentLineIndex,
+    isPlaying,
+    scrollActiveLine,
+    restoreScrollAnchor,
+  ]);
+
+  // A resize re-places the view by the same rule: playing, centre the active
+  // line; paused, keep the middle line where it was.
+  const keepViewOnResize = useCallback(() => {
+    if (isPlaying && scrollActiveLine("instant")) return;
+    restoreScrollAnchor();
+  }, [isPlaying, scrollActiveLine, restoreScrollAnchor]);
+  const keepViewOnResizeRef = useRef(keepViewOnResize);
+  useLayoutEffect(() => {
+    keepViewOnResizeRef.current = keepViewOnResize;
+  }, [keepViewOnResize]);
 
   // Recalculate scroll positions on resize.
   //
@@ -654,7 +783,7 @@ const KaraokeLyricsRenderer: React.FC<KaraokeLyricsRendererProps> = ({
     if (!container) return;
 
     const resizeObserver = new ResizeObserver(() => {
-      scrollActiveLineRef.current("instant");
+      keepViewOnResizeRef.current();
     });
 
     resizeObserver.observe(container);
@@ -798,8 +927,10 @@ const KaraokeLyricsRenderer: React.FC<KaraokeLyricsRendererProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`relative w-full h-full overflow-y-auto scrollbar-hide flex flex-col ${className}`}
+      className={`relative w-full h-full overflow-y-auto scrollbar-hide [overflow-anchor:none] flex flex-col ${className}`}
       onScroll={handleScroll}
+      onWheel={handleUserScroll}
+      onTouchMove={handleUserScroll}
     >
       {/* Top spacer for vertical centering */}
       <div className="flex-1 min-h-[50vh]" />

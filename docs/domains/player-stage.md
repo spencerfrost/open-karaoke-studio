@@ -261,6 +261,15 @@ A host can fix a wrong line on the TV while it plays (the lyrics side is in
 - The editor replaces the line in place; playback keeps going, and auto-scroll holds while it's
   open so the line stays put. Enter saves, Cancel or Escape closes it. In fullscreen the browser
   also leaves fullscreen on Escape.
+- New lyrics for the same song (a fixed line, a saved timing offset, replaced lyrics) never send
+  the view back to the top
+  ([KaraokeLyricsRenderer.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/components/KaraokeLyricsRenderer.tsx)).
+  While the song is playing, the view jumps straight to the active line in the new lyrics. When it
+  is paused, or while someone is scrolling by hand, the line in the middle of the view stays where
+  it was. With the same line count, that is the same line. Otherwise it is the line nearest in time.
+  When paused, the view only moves when the active line does (a seek, an offset nudge). Closing
+  the editor, finishing a hand scroll, or a resize leaves it where it is. Only a different song
+  starts at the top.
 - `StageLayout` keeps `useLyricsLineFixes` mounted: it polls while a fixed line's words are being
   timed, then refreshes the word timing so the line lights up on its new timing.
 

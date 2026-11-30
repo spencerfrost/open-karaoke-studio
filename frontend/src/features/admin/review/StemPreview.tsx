@@ -20,6 +20,7 @@ const TRACKS: { value: PreviewTrack; label: string }[] = [
 export const StemPreview: React.FC<{
   songId: string;
   onTimeChange?: (seconds: number) => void;
+  onPlayingChange?: (playing: boolean) => void;
   playerRef?: React.Ref<SongAudioPreviewHandle>;
   /** The audio it starts on; the original song unless a page needs a stem. */
   initialTrack?: PreviewTrack;
@@ -29,6 +30,7 @@ export const StemPreview: React.FC<{
 }> = ({
   songId,
   onTimeChange,
+  onPlayingChange,
   playerRef,
   initialTrack = "original",
   track: controlledTrack,
@@ -57,6 +59,7 @@ export const StemPreview: React.FC<{
         songId={songId}
         track={track}
         onTimeChange={onTimeChange}
+        onPlayingChange={onPlayingChange}
         ref={playerRef}
       />
     </div>

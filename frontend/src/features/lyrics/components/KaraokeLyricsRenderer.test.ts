@@ -1,6 +1,7 @@
 import { parseLrc } from "@/utils/lrcParser";
 
 import {
+  findAnchorLineIndex,
   getInstrumentalSeparatorLineIndex,
   getInstrumentalTargetLineIndex,
 } from "./KaraokeLyricsRenderer";
@@ -115,5 +116,41 @@ describe("getInstrumentalTargetLineIndex", () => {
         source: "whisperx_gap",
       }),
     ).toBe(1);
+  });
+});
+
+describe("findAnchorLineIndex", () => {
+  const anchor = { index: 2, timestamp: 20_000, lineCount: 4 };
+
+  it("keeps the same line when the lyrics were edited or retimed", () => {
+    // A saved offset shifts every timestamp; the line count is unchanged.
+    const lines = parseLrc(
+      [
+        "[00:05.000]one",
+        "[00:15.000]two",
+        "[00:25.000]three fixed",
+        "[00:35.000]four",
+      ].join("\n"),
+    );
+
+    expect(findAnchorLineIndex(lines, anchor)).toBe(2);
+  });
+
+  it("matches the nearest time when the lyrics were replaced", () => {
+    const lines = parseLrc(
+      [
+        "[00:02.000]a",
+        "[00:09.000]b",
+        "[00:19.000]c",
+        "[00:31.000]d",
+        "[00:40.000]e",
+      ].join("\n"),
+    );
+
+    expect(findAnchorLineIndex(lines, anchor)).toBe(2);
+  });
+
+  it("has nothing to match in empty lyrics", () => {
+    expect(findAnchorLineIndex([], anchor)).toBeNull();
   });
 });

@@ -34,6 +34,8 @@ interface SongAudioPreviewProps {
    * seek. For something that has to keep in step with the audio.
    */
   onTimeChange?: (seconds: number) => void;
+  /** Called when it starts or stops playing. */
+  onPlayingChange?: (playing: boolean) => void;
   ref?: React.Ref<SongAudioPreviewHandle>;
   className?: string;
 }
@@ -42,6 +44,7 @@ export const SongAudioPreview: React.FC<SongAudioPreviewProps> = ({
   songId,
   track = "original",
   onTimeChange,
+  onPlayingChange,
   ref,
   className,
 }) => {
@@ -117,6 +120,10 @@ export const SongAudioPreview: React.FC<SongAudioPreviewProps> = ({
     setCurrentTime(0);
     onTimeChange?.(0);
   }, [onTimeChange]);
+
+  useEffect(() => {
+    onPlayingChange?.(isPlaying);
+  }, [isPlaying, onPlayingChange]);
 
   // timeupdate fires only a few times a second: too coarse for a word sweep.
   useEffect(() => {

@@ -29,6 +29,7 @@ interface LyricsDisplayProps {
   lyrics: string;
   isSync: boolean;
   currentTime: number; // in seconds
+  isPlaying: boolean;
   lyricsSize: "small" | "medium" | "large";
   lyricsOffset: number; // in milliseconds
   className?: string;
@@ -50,6 +51,7 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = memo(
     lyrics,
     isSync,
     currentTime,
+    isPlaying,
     lyricsSize,
     lyricsOffset,
     className = "",
@@ -280,6 +282,8 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = memo(
           <KaraokeLyricsRenderer
             parsedData={parsedLrcDataWithWords}
             currentTime={currentTime}
+            isPlaying={isPlaying}
+            songId={songId}
             lyricsSize={lyricsSize}
             lyricsOffset={lyricsOffset}
             instrumentalStyle={instrumentalStyle}

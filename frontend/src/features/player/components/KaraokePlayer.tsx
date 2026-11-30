@@ -176,6 +176,7 @@ const KaraokePlayer: React.FC<KaraokePlayerProps> = ({
                 <LiveLyrics
                   lyrics={player.lyrics}
                   isSync={player.isLyricsSync}
+                  isPlaying={player.isPlaying}
                   lyricsSize={player.lyricsSize}
                   lyricsOffset={player.lyricsOffset}
                   onSeek={player.seek}

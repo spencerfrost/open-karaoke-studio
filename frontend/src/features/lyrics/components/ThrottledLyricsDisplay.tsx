@@ -12,6 +12,7 @@ interface LyricsDisplayProps {
   lyrics: string;
   isSync: boolean;
   currentTime: number; // in seconds
+  isPlaying: boolean;
   lyricsSize: "small" | "medium" | "large";
   lyricsOffset: number; // in milliseconds
   className?: string;
@@ -60,6 +61,7 @@ const ThrottledLyricsDisplay = React.memo(
     if (
       prevProps.lyrics !== nextProps.lyrics ||
       prevProps.isSync !== nextProps.isSync ||
+      prevProps.isPlaying !== nextProps.isPlaying ||
       prevProps.lyricsSize !== nextProps.lyricsSize ||
       prevProps.lyricsOffset !== nextProps.lyricsOffset ||
       prevProps.showProgressBar !== nextProps.showProgressBar ||

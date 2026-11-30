@@ -19,6 +19,7 @@ export const KaraokePreview: React.FC<{
   plainLyrics?: string;
 }> = ({ songId, syncedLyrics, plainLyrics }) => {
   const [currentTime, setCurrentTime] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
   const playerRef = useRef<SongAudioPreviewHandle>(null);
 
   return (
@@ -26,6 +27,7 @@ export const KaraokePreview: React.FC<{
       <StemPreview
         songId={songId}
         onTimeChange={setCurrentTime}
+        onPlayingChange={setIsPlaying}
         playerRef={playerRef}
       />
       {syncedLyrics ? (
@@ -34,6 +36,7 @@ export const KaraokePreview: React.FC<{
             lyrics={syncedLyrics}
             isSync
             currentTime={currentTime}
+            isPlaying={isPlaying}
             lyricsSize="small"
             lyricsOffset={0}
             songId={songId}
