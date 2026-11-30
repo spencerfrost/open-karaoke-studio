@@ -66,6 +66,8 @@ class TestListSingingMapSongs:
             "disagreements": 1,
             "toCheck": 1,
             "answers": [],
+            "skipped": False,
+            "sample": "differ",
         }
         assert rows[1]["measured"] is False
         assert rows[1]["disagreements"] is None
@@ -144,6 +146,25 @@ class TestSaveSingingMapChecks:
         assert listing["songs"][0]["toCheck"] == 0
         assert listing["songs"][0]["answers"] == ["map_right"]
         assert listing["tally"] == {"map_right": 1}
+
+    def test_skipping_a_song_whose_lyrics_dont_fit(self, client, db):
+        _add_differs(db)
+        url = "/api/admin/singing-map/songs/song/checks"
+
+        resp = client.put(
+            url, json={"answers": [{"key": "song", "answer": "lyrics_wrong"}]}
+        )
+
+        assert resp.status_code == 200
+        assert resp.json()["skipped"] is True
+        row = client.get("/api/admin/singing-map/songs").json()["songs"][0]
+        assert row["skipped"] is True
+        assert row["sample"] is None
+
+        client.put(url, json={"answers": [{"key": "song", "answer": None}]})
+        row = client.get("/api/admin/singing-map/songs").json()["songs"][0]
+        assert row["skipped"] is False
+        assert row["sample"] == "differ"
 
     def test_changing_and_clearing_an_answer(self, client, db):
         _add_differs(db)

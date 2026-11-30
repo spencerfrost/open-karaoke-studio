@@ -549,6 +549,16 @@ karaoke_library/{song_id}/
 └── thumbnail.jpg         # fetched by fetch_song_artwork when no album cover is found
 ```
 
+The admin page **Compare bitrates**
+([AdminCompareBitratesPage.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/admin/AdminCompareBitratesPage.tsx),
+route `/admin/compare-bitrates`) is for hearing whether the stem bitrate matters.
+[bitrate_compare.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/scripts/experiments/bitrate_compare.py)
+separates a song once with the three-track engine, keeps each stem's WAV, encodes it at 128k and
+320k with the engine's own MP3 export, and decodes both back to FLAC beside a lossless copy, into a
+gitignored folder. The page plays all three versions of a stem at once and switches which one is
+heard, so a switch keeps the place. Its blind mode hides which of A and B is 320k and counts the
+guesses.
+
 Path construction goes through
 [services/file_management.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/file_management.py) (module-level
 `get_*_path_stem` helpers) and [services/file_service.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/file_service.py)

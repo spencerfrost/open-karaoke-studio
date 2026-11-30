@@ -1,4 +1,4 @@
-import React, { useRef, useState, useSyncExternalStore } from "react";
+import React, { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Check, FlaskConical, Play } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -39,33 +39,41 @@ const PLAY_BEFORE_SECONDS = 2;
 const LINGER_SECONDS = 1;
 
 /**
- * The one moment playing at `time`: the line being sung, else the next one
- * about to start, else the one just ended. Lines sung back to back overlap
- * their lead-ins, so "within a few seconds of it" alone would light two.
+ * The moments playing at `time`: every line whose span holds it, else the
+ * next one about to start, else the one just ended. A moment spans both
+ * timings, so when one is shifted by seconds neighbouring lines overlap and
+ * several play at once. Lines sung back to back overlap their lead-ins, so
+ * "within a few seconds of it" alone would light two: the lead-in and the
+ * linger only count when no line holds `time`.
  */
-function activeMomentKey(
-  moments: WordTimingMoment[],
-  time: number,
-): string | null {
+function activeMomentKeys(moments: WordTimingMoment[], time: number): string[] {
   const inside = moments.filter((m) => m.start <= time && time <= m.end);
-  if (inside.length > 0) return inside[inside.length - 1].key;
+  if (inside.length > 0) return inside.map((m) => m.key);
   const next = moments.find(
     (m) => m.start > time && m.start - PLAY_BEFORE_SECONDS <= time,
   );
-  if (next) return next.key;
+  if (next) return [next.key];
   const ended = moments.filter(
     (m) => m.end < time && time <= m.end + LINGER_SECONDS,
   );
-  return ended.length > 0 ? ended[ended.length - 1].key : null;
+  return ended.length > 0 ? [ended[ended.length - 1].key] : [];
 }
 
-/** The playing moment's key; re-renders only when it changes. */
-function useActiveMoment(
+/** Separates keys in the snapshot string; moment keys are "line:N". */
+const KEY_SEPARATOR = "\n";
+
+/** The playing moments' keys; re-renders only when they change. */
+function useActiveMoments(
   playhead: Playhead,
   moments: WordTimingMoment[],
-): string | null {
-  return useSyncExternalStore(playhead.subscribe, () =>
-    activeMomentKey(moments, playhead.get()),
+): Set<string> {
+  // A string snapshot, so the store sees the same value until the set changes.
+  const snapshot = useSyncExternalStore(playhead.subscribe, () =>
+    activeMomentKeys(moments, playhead.get()).join(KEY_SEPARATOR),
+  );
+  return useMemo(
+    () => new Set(snapshot ? snapshot.split(KEY_SEPARATOR) : []),
+    [snapshot],
   );
 }
 
@@ -311,7 +319,7 @@ const SongDetail: React.FC<{
     player.current?.playFrom(Math.max(0, seconds));
 
   const moments = song?.moments ?? NO_MOMENTS;
-  const activeKey = useActiveMoment(playhead, moments);
+  const activeKeys = useActiveMoments(playhead, moments);
   const unanswered = moments.filter((m) => !m.answer);
   const score = (value: number | null) =>
     value === null ? "–" : value.toFixed(2);
@@ -382,7 +390,7 @@ const SongDetail: React.FC<{
                   playhead={playhead}
                   playFrom={playFrom}
                   saving={save.isPending}
-                  playing={moment.key === activeKey}
+                  playing={activeKeys.has(moment.key)}
                   onAnswer={(answer) => {
                     onAnswered();
                     save.mutate({ answers: [{ key: moment.key, answer }] });

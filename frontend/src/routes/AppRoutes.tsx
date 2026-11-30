@@ -15,6 +15,7 @@ import AdminJobsPage from "../features/admin/AdminJobsPage";
 import AdminUsersPage from "../features/admin/AdminUsersPage";
 import AdminAcoustIdPage from "../features/admin/AdminAcoustIdPage";
 import AdminCompareBreaksPage from "../features/admin/AdminCompareBreaksPage";
+import AdminCompareBitratesPage from "../features/admin/AdminCompareBitratesPage";
 import AdminCompareWordTimingPage from "../features/admin/AdminCompareWordTimingPage";
 import AdminCheckVocalRangePage from "../features/admin/AdminCheckVocalRangePage";
 import AdminDiskCheckPage from "../features/admin/AdminDiskCheckPage";
@@ -77,6 +78,10 @@ const AppRoutes: React.FC = () => (
             element={<AdminCompareWordTimingPage />}
           />
           <Route path="vocal-range" element={<AdminCheckVocalRangePage />} />
+          <Route
+            path="compare-bitrates"
+            element={<AdminCompareBitratesPage />}
+          />
           <Route path="users" element={<AdminUsersPage />} />
           <Route
             path="compare-three-track"

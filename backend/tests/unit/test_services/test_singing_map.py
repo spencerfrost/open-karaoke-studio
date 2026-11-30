@@ -276,4 +276,98 @@ class TestMoments:
             ("break", 155.0, False, None),
         ]
         bridge = moments[4]
-        assert bridge["lineText"] == "Wait, there is a light"
+        # Both bridge lines show during the stretch, and the on-screen part
+        # runs from the first to the last of them.
+        assert bridge["lineText"] == "Wait, there is a light / Bridge line two"
+        assert bridge["screen"][0] == 132.0
+        assert bridge["screen"][1] <= bridge["end"]
+        ad_lib = next(m for m in moments if m["kind"] == "backing_only")
+        assert ad_lib["screen"] is None
+
+
+def _row(song_id, **overrides):
+    row = {
+        "songId": song_id,
+        "measured": True,
+        "hasWordTiming": True,
+        "wordGapBreaks": 2,
+        "disagreements": 1,
+        "toCheck": 1,
+        "answers": [],
+        "skipped": False,
+    }
+    row.update(overrides)
+    return row
+
+
+def test_mark_sample_picks_test_songs_and_each_group():
+    from app.services.singing_map_review import (
+        SAMPLE_SIZES,
+        SAMPLE_TEST_SONGS,
+        mark_sample,
+    )
+
+    test_song = next(iter(SAMPLE_TEST_SONGS))
+    rows = [_row(test_song, measured=False)]
+    rows += [_row(f"differ-{i}") for i in range(20)]
+    rows += [_row(f"nwt-{i}", hasWordTiming=False, wordGapBreaks=0) for i in range(20)]
+    rows += [_row(f"nbt-{i}", wordGapBreaks=0, disagreements=2) for i in range(20)]
+    # Nothing to listen to, and bars both methods agree on: never picked.
+    rows += [_row(f"quiet-{i}", toCheck=0, disagreements=0) for i in range(5)]
+    rows += [_row(f"agree-{i}", disagreements=0) for i in range(5)]
+
+    mark_sample(rows)
+
+    picked = {}
+    for row in rows:
+        picked.setdefault(row["sample"], []).append(row["songId"])
+    assert picked["test_song"] == [test_song]
+    assert len(picked["differ"]) == SAMPLE_SIZES["differ"]
+    assert all(s.startswith("nwt-") for s in picked["no_word_timing"])
+    assert len(picked["no_word_timing"]) == SAMPLE_SIZES["no_word_timing"]
+    assert all(s.startswith("nbt-") for s in picked["no_breaks_today"])
+    assert not any(s.startswith(("quiet-", "agree-")) for s in picked["differ"])
+
+
+def test_mark_sample_is_stable_and_prefers_answered_songs():
+    from app.services.singing_map_review import mark_sample
+
+    rows = [_row(f"differ-{i}") for i in range(20)]
+    rows.append(_row("answered", toCheck=0, answers=["map_right"]))
+    mark_sample(rows)
+    first = {r["songId"] for r in rows if r["sample"]}
+    assert "answered" in first
+
+    mark_sample(list(reversed(rows)))
+    assert {r["songId"] for r in rows if r["sample"]} == first
+
+
+def test_build_moments_pairs_breaks_by_largest_overlap():
+    # The Package around 6:22-6:46: a short map break touches today's long
+    # break by a sliver before the map break that really matches it.
+    map_breaks = [
+        {"start": 381.82, "end": 386.78},
+        {"start": 387.7, "end": 406.21},
+    ]
+    word_gaps = [{"start": 386.77, "end": 406.21}]
+    moments = build_moments({"lead": [], "backing": []}, [], map_breaks, word_gaps)
+
+    breaks = [m for m in moments if m["kind"] == "break"]
+    assert [(m["map"], m["wordGaps"], m["agree"]) for m in breaks] == [
+        ([381.82, 386.78], None, False),
+        ([387.7, 406.21], [386.77, 406.21], True),
+    ]
+
+
+def test_mark_sample_replaces_a_skipped_song():
+    from app.services.singing_map_review import mark_sample
+
+    rows = [_row(f"differ-{i}") for i in range(20)]
+    mark_sample(rows)
+    first = [r for r in rows if r["sample"]]
+    first[0]["skipped"] = True
+
+    mark_sample(rows)
+    picked = [r for r in rows if r["sample"]]
+    assert first[0] not in picked
+    assert len(picked) == len(first)

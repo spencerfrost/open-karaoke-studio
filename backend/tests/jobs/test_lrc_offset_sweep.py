@@ -121,6 +121,24 @@ class TestSweep:
         # Nothing the TV shows changed.
         assert song.synced_lyrics == LRC
 
+    def test_a_shift_gaining_too_little_to_apply_doesnt_wait(self, songs):
+        # Passes the waterfall's 0.03 gate, but under APPLY_MIN_GAIN.
+        with patch(
+            "app.services.lyrics_offset.sweep_lrc_offset",
+            side_effect=lambda lrc, vocals, **_: (
+                _sweep(4.0, 0.05) if OFF in str(vocals) else _sweep(0.0, 0.0)
+            ),
+        ):
+            result = batch_sweep_lrc_offsets(mode="missing")
+
+        assert result["no_shift"] == 2
+        song = _song(OFF)
+        layer = json.loads(song.lrc_offset_sweep)
+        assert song.lrc_offset_pending_shift is None
+        assert (layer["passes"], layer["rejection"]) == (False, "gain_below_apply")
+        assert "shifted" not in layer
+        assert _select("apply") == []
+
     def test_no_shift_is_stored_and_not_swept_again(self, swept):
         song = _song(RIGHT)
         assert song.lrc_offset_pending_shift is None
@@ -144,7 +162,6 @@ class TestSweep:
 
         assert REVIEW_ID in ids
         assert [s["songId"] for s in listing["songs"]] == [OFF]
-        assert listing["songs"][0]["group"] == "clear"
         assert [m["key"] for m in detail["moments"]] == ["line:0", "line:1"]
 
     def test_answers_are_kept_on_the_song(self, swept):

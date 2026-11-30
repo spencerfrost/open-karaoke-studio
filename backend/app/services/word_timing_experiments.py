@@ -8,7 +8,10 @@ under EXPERIMENTS_DIR:
     <experiment>/meta.json            {"name", "description", "a": {"key", "label"}, "b": {...},
                                        "groups": [{"key", "label"}, ...] in the order to check them,
                                        "compareEnds": true to also list lines whose words end
-                                       elsewhere (optional; starts only by default)}
+                                       elsewhere (optional; starts only by default),
+                                       "samplePerPart": n to ask about only n lines each from
+                                       the start, middle and end of a song (optional; every
+                                       line that differs by default)}
     <experiment>/results/<song>.json  {"id", "title", "artist", "group",
                                        <a key>: {"words", "mean_score", "bad", "lines"}, <b key>: ...}
     <experiment>/answers.json         written here: {song_id: {moment key: answer}}
@@ -79,6 +82,7 @@ def _meta(path: Path) -> dict:
         "b": meta["b"],
         "groups": meta.get("groups", []),
         "compareEnds": bool(meta.get("compareEnds", False)),
+        "samplePerPart": meta.get("samplePerPart"),
     }
 
 
@@ -148,6 +152,30 @@ def moments(
             }
         )
     return found
+
+
+def sample(found: list[dict], per_part: int) -> list[dict]:
+    """`per_part` moments each from the start, middle and end, in song order.
+
+    For an experiment that moves the whole song (an LRC offset), where every
+    line differs and a few from each part say whether it holds throughout.
+    """
+    if len(found) <= 3 * per_part:
+        return found
+    middle = (len(found) - per_part) // 2
+    picked = (
+        set(range(per_part))
+        | set(range(middle, middle + per_part))
+        | set(range(len(found) - per_part, len(found)))
+    )
+    return [m for i, m in enumerate(found) if i in picked]
+
+
+def _meta_moments(meta: dict, a: dict, b: dict) -> list[dict]:
+    """The moments of a song to ask about, sampled when the experiment says so."""
+    found = moments(a["words"], b["words"], meta["compareEnds"])
+    per_part = meta.get("samplePerPart")
+    return sample(found, per_part) if per_part else found
 
 
 class _FolderExperiment:
@@ -232,7 +260,7 @@ def list_songs(experiment_id: str, session: Session | None = None) -> dict:
         a, b = _side(result, meta["a"]["key"]), _side(result, meta["b"]["key"])
         if not a or not b:
             continue
-        keys = {m["key"] for m in moments(a["words"], b["words"], meta["compareEnds"])}
+        keys = {m["key"] for m in _meta_moments(meta, a, b)}
         song_answers = {
             k: v for k, v in answers.get(result["id"], {}).items() if k in keys
         }
@@ -280,7 +308,7 @@ def song_detail(
     if not a or not b:
         raise NotFound("This song failed to align one of the two ways")
     song_answers = experiment.answers().get(song_id, {})
-    found = moments(a["words"], b["words"], meta["compareEnds"])
+    found = _meta_moments(meta, a, b)
     for moment in found:
         moment["answer"] = song_answers.get(moment["key"])
     return {

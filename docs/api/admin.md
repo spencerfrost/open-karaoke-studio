@@ -15,7 +15,7 @@ A batch job works through the whole library one song (or artist, or album) at a 
 | `fingerprint` | AcoustID fingerprint; links the MusicBrainz recording, or suggests a different name for review | `missing`, `retry` |
 | `artist_images` | Discogs artist photos | `missing` |
 | `lyrics_alignment` | Queues one `align_song_lyrics` job per song | `missing`, `repair`, `all`, `retime` (every song with lyrics, keeping its lyrics) |
-| `lrc_offset` | Sweeps each song's LRC for a whole-song offset (±12 s) on the GPU and stores the result without changing the lyrics; `apply` shifts the songs whose shift passed the gate (see [Lyrics system](../domains/lyrics-system.md#lrc-offset-sweep-job)) | `missing`, `all`, `apply` |
+| `lrc_offset` | Sweeps each song's LRC for a whole-song offset (±12 s) on the GPU and stores the result without changing the lyrics; `apply` shifts the songs whose shift passed the gate and gained at least 0.07 (see [Lyrics system](../domains/lyrics-system.md#lrc-offset-sweep-job)) | `missing`, `all`, `apply` |
 | `long_lyric_lines` | Cuts stored lyric lines too long to be one line (over 12 words in a transcript, over 20 in any other LRC) from their word timing; no audio or GPU (see [Lyrics system](../domains/lyrics-system.md#long-lyric-lines-job)) | `missing` |
 | `audio_source` | Downloads YouTube songs again whose audio came from a combined 360p video file, and separates them again; songs whose saved yt-dlp info shows an audio-only download are only marked (see [Ingestion pipeline](../domains/ingestion-pipeline.md#re-downloading-low-quality-audio)) | `missing` |
 | `artist_credits` | Re-credits every song from its MusicBrainz recording (older songs without one are re-parsed), merges duplicate artists, fixes names, deletes unused artists; saves a report | `preview`, `apply` |
@@ -199,7 +199,9 @@ The list has every processed song with synced lyrics (without them there are no 
       "mapBreaks": 3,
       "disagreements": 1,
       "toCheck": 1,
-      "answers": ["map_right", "bar_fine"]
+      "answers": ["map_right", "bar_fine"],
+      "skipped": false,
+      "sample": "test_song"
     }
   ],
   "tally": { "map_right": 41, "today_right": 6, "bar_fine": 4 }
@@ -208,18 +210,22 @@ The list has every processed song with synced lyrics (without them there are no 
 
 `disagreements` counts breaks only one method found, or both found with an end more than 1.5 s apart; `mapBreaks` and `disagreements` are `null` until the song is measured. `toCheck` counts moments not answered yet, leaving out breaks both methods agree on.
 
+`sample` marks the fixed set of songs to check by ear (the page's **Check these** filter) and why each is in it: `test_song` (Anna Molly and The Package), then 6 `differ` (bars today that the map disagrees with), 5 `no_word_timing` and 5 `no_breaks_today`. Only songs with something to listen to are picked; songs already answered are picked first, and the rest come from a fixed shuffle of song ids, so the set stays the same between visits. Other songs have `null`.
+
 One song measures its map first if it has none (a second or two) and saves it; a song with no vocals track is `409`. The response has the map (`lead`, `backing` as `[start, end]` lists, `backing` `null` without a backing track, `duration`, `measuredAt`, `params`), `backingOnScreen` (backing singing while a lyric line is on screen), `lines` (each non-blank LRC line's `index`, `start`, `end`, `text`, and `timed` when the times come from word timing), `mapBreaks` and `wordGapBreaks` in the player's `instrumental_intervals` shape, and `moments` in song order:
 
 ```json
 [
   { "kind": "break", "start": 0.0, "end": 39.4, "map": [0.0, 39.38], "wordGaps": [0.0, 39.5], "agree": true, "key": "break:0.00-39.38:0.00-39.50", "answer": null },
-  { "kind": "backing_only", "start": 132.0, "end": 158.0, "onScreen": true, "lineText": "Wait, there is a light", "key": "backing:132.00-158.00", "answer": "lyrics_match" }
+  { "kind": "backing_only", "start": 132.0, "end": 158.0, "onScreen": true, "lineText": "Wait, there is a light", "screen": [133.1, 158.0], "key": "backing:132.00-158.00", "answer": "lyrics_match" }
 ]
 ```
 
+A `backing_only` moment's `lineText` is every lyric line shown during it, joined with ` / `, and `screen` is the part from the first shown line to the last (`null` with no lyrics on screen): a long stretch, like crowd noise on the vocal track, can have its words only at the end.
+
 A moment's `key` is built from its exact times, so re-measuring with other settings gives a moved moment a new key and no answer, while unchanged moments keep theirs.
 
-`PUT …/checks` answers moments by ear, as `{"answers": [{"key": "…", "answer": "map_right"}]}`; `"answer": null` clears one. A break takes `map_right`, `today_right`, `both_wrong` or `either_fine`; backing singing with no lyrics on screen `bar_fine` or `no_bar`; with lyrics on screen `lyrics_match` or `lyrics_dont_match`. All or nothing: a key the song no longer shows, or an answer that doesn't fit its moment, is a `400` and saves nothing. Each answer is a `break_checks` row, one per song and moment key, holding the moment and the map's settings as they were. Returns the song as `GET` does.
+`PUT …/checks` answers moments by ear, as `{"answers": [{"key": "…", "answer": "map_right"}]}`; `"answer": null` clears one. A break takes `map_right`, `today_right`, `both_wrong` or `either_fine`; backing singing with no lyrics on screen `bar_fine` or `no_bar`; with lyrics on screen `lyrics_match` or `lyrics_dont_match`. The key `song` answers for the whole song: `lyrics_wrong` says its lyrics don't fit the recording, so none of its moments can be judged; the song shows `"skipped": true` in the list and in `GET`, and leaves the `sample`, where the next song in its group takes its place. All or nothing: a key the song no longer shows, or an answer that doesn't fit its moment, is a `400` and saves nothing. Each answer is a `break_checks` row, one per song and moment key, holding the moment and the map's settings as they were. Returns the song as `GET` does.
 
 ### Compare word timing
 
@@ -230,7 +236,7 @@ GET /api/admin/word-timing/experiments/{experiment_id}/songs/{song_id}
 PUT /api/admin/word-timing/experiments/{experiment_id}/songs/{song_id}/answers
 ```
 
-Two experimental word timings of the same songs, for saying by ear which follows the singing. Most experiments come from an experiment script's output folder on the machine the API runs on (`backend/scripts/experiments/word_timing/results/`, or `WORD_TIMING_EXPERIMENTS_DIR`), not from the database, and never reach the TV. One comes from the database and is always listed, last: `lrc_offset_sweep`, the songs the [LRC offset sweep job](../domains/lyrics-system.md#lrc-offset-sweep-job) found off and that wait for its `apply`, as today's timing (`today`) against the shifted one (`shifted`), grouped `clear` and `borderline`. Its songs have no `bad` counts.
+Two experimental word timings of the same songs, for saying by ear which follows the singing. Most experiments come from an experiment script's output folder on the machine the API runs on (`backend/scripts/experiments/word_timing/results/`, or `WORD_TIMING_EXPERIMENTS_DIR`), not from the database, and never reach the TV. One comes from the database and is always listed, last: `lrc_offset_sweep`, the songs the [LRC offset sweep job](../domains/lyrics-system.md#lrc-offset-sweep-job) found off and that wait for its `apply`, as today's timing (`today`) against the shifted one (`shifted`). It has no groups, and its songs have no `bad` counts.
 
 Each experiment is `{id, name, description, a, b, groups}`: `a` and `b` name its two timings (`{key, label}`), and `groups` the kinds of test song in the order to check them. The songs list returns `{experiment, songs, tally}`. Each song row has `group`, `a` and `b` (`bad` lines by the crammed-lines sweep, `lines`, `meanScore`), `moments` (lines whose timing differs) and `answered`. Songs still to check come first, then by group, then most moments.
 
@@ -255,3 +261,19 @@ The songs list returns `{methods, allMethods, groups, songs, verdicts, kinds}`. 
 One song returns `stored`, `reference` (its sheet-music range and source, whose octave isn't trusted), `kind`, `methods` (each with `result` and its two `verdicts`) and `moments`: those setting a lowest note first, then a highest, each longest first.
 
 `PUT …/answers` takes `{"answers": [{"key": "A6@131.73", "answer": "octave_high"}], "methods": [...]}`. A moment takes `right`, `octave_high` (the note shown is an octave above what's sung), `octave_low`, `wrong_note`, `not_singer`, `no_note` (the singer, rapping or speaking), `screamed` (screaming or yelling, no clear note) or `cant_tell`; the key `kind` takes `sung`, `mixed`, `rapped`, `spoken` or `instrumental`. `null` clears one. All or nothing: an unknown key or answer is a `400` and saves nothing. Answers are saved in the results folder (`answers.json`). Returns the song as `GET` does, for `methods`. An unknown song is a `404`.
+
+### Compare bitrates
+
+```http
+GET /api/admin/bitrate-compare/songs
+GET /api/admin/bitrate-compare/songs/{song_id}/{stem}/{version}
+POST /api/admin/bitrate-compare/trials
+```
+
+Stems at 128k, 320k and lossless, for hearing whether the bitrate stems are saved at matters. The samples come from the bitrate experiment script's output folder on the machine the API runs on (`backend/scripts/experiments/bitrate_compare/results/`, or `BITRATE_COMPARE_DIR`), not from the database or the library. A song folder without its `meta.json` is still being made and isn't listed.
+
+The songs list returns `{songs, trials, trialsByStem}`. Each song has `songId`, `title`, `artist`, `duration`, `stems` (those with all three versions, of `instrumental`, `vocals`, `backing_vocals`) and `trials`. A tally is `{right, wrong, cant_tell}`.
+
+A sample is one stem at one version (`128`, `320` or `lossless`) as `audio/flac`: the MP3s are decoded on disk so all three versions line up to the sample. Anything else is a `404`.
+
+`POST …/trials` records one blind guess: `{"song_id", "stem", "answer", "at_seconds"}`, `answer` being `right`, `wrong` or `cant_tell`. The page knows which of its A and B was 320k, so it sends whether the guess was right. Guesses are saved in the results folder (`trials.json`). Returns the list as `GET` does. An unknown stem or answer is a `400`; a song without samples is a `404`.

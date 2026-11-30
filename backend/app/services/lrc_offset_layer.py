@@ -6,10 +6,10 @@ An LRC can be off by seconds and still pass the alignment gate: each line's
 window then holds someone singing, just the wrong line, which scores about
 0.4–0.5. The sweep re-aligns the LRC at every shift from −12 to +12 s and
 keeps the scores. A shift that passes the gate (see _offset_rejection_reason
-in jobs/lyrics_tasks.py) waits on the song as `lrc_offset_pending_shift`,
-with its aligned words in the layer, for the Compare word timing page.
-"Apply shifts" then shifts and re-aligns the songs waiting, without sweeping
-again. The sweep and apply run in jobs/lrc_offset_tasks.py.
+in jobs/lyrics_tasks.py) and gains at least APPLY_MIN_GAIN waits on the song
+as `lrc_offset_pending_shift`, with its aligned words in the layer, for the
+Compare word timing page. "Apply shifts" then shifts and re-aligns the songs
+waiting, without sweeping again. The sweep and apply run in jobs/lrc_offset_tasks.py.
 
 Stored per song:
 
@@ -42,11 +42,17 @@ SWEEP_STEP_SECONDS = 1.0
 SWEEP_FINE_STEP_SECONDS = 0.1
 SWEEP_FINE_REACH_SECONDS = 0.5
 
-# A gain this many times the gate's is "clear" on Compare word timing; less is
-# "borderline", the songs most likely to be noise.
-CLEAR_GAIN_MULTIPLE = 2
+# The gain a shift needs before it waits to be applied, on songs that already
+# pass the alignment gate. Set by ear on dev (2026-11-30, 30 songs): from 0.08
+# up the shift was right on 13 of 13 songs; 0.07–0.08 lost no song to today's
+# timing; below 0.07 it made two songs worse (Radiohead "Reckoner",
+# "Videotape"). The waterfall's own gate (MIN_OFFSET_GAIN, 0.03) stays for
+# LRCs that fail alignment, where a shift has no good timing to spoil.
+APPLY_MIN_GAIN = 0.07
 
 REVIEW_ID = "lrc_offset_sweep"
+# Lines asked about from each of the start, middle and end of a song.
+SAMPLE_PER_PART = 2
 
 
 def lrc_md5(content: Optional[str]) -> Optional[str]:
@@ -143,8 +149,6 @@ class LrcOffsetReview:
         self.session = session
 
     def meta(self) -> dict:
-        from app.jobs.lyrics_tasks import MIN_OFFSET_GAIN
-
         return {
             "id": REVIEW_ID,
             "name": "LRC offset sweep: shifts to apply",
@@ -155,14 +159,11 @@ class LrcOffsetReview:
             ),
             "a": {"key": "today", "label": "Today's timing"},
             "b": {"key": "shifted", "label": "Shifted by the sweep"},
-            "groups": [
-                {
-                    "key": "clear",
-                    "label": f"Gains {CLEAR_GAIN_MULTIPLE * MIN_OFFSET_GAIN:.2f} or more",
-                },
-                {"key": "borderline", "label": "Only just passes the gate"},
-            ],
+            "groups": [],
             "compareEnds": False,
+            # The whole song moves, so every line differs: lines from the
+            # start, middle and end say whether the shift holds throughout.
+            "samplePerPart": SAMPLE_PER_PART,
         }
 
     def _songs(self, song_id: Optional[str] = None) -> list[DbSong]:
@@ -184,26 +185,19 @@ class LrcOffsetReview:
         ]
 
     def _result(self, song: DbSong) -> Optional[dict]:
-        from app.jobs.lyrics_tasks import MIN_OFFSET_GAIN
-
         layer = read_layer(song) or {}
         shifted = layer.get("shifted")
         try:
             today = json.loads(song.word_synced_lyrics or "null")
         except ValueError:
             today = None
-        gain = layer.get("gain") or 0.0
         return {
             "id": song.id,
             "title": song.title,
             "artist": song.artist,
-            "group": (
-                "clear"
-                if gain >= CLEAR_GAIN_MULTIPLE * MIN_OFFSET_GAIN
-                else "borderline"
-            ),
+            "group": None,
             "shift": layer.get("shift"),
-            "gain": gain,
+            "gain": layer.get("gain") or 0.0,
             "today": (
                 {
                     "words": today.get("words"),

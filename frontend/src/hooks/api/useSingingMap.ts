@@ -6,6 +6,12 @@ import { useApiMutation, useApiQuery } from "@/hooks/api/useApi";
 export type Span = [number, number];
 
 /** One song in the Compare breaks list. */
+export type BreaksSample =
+  | "test_song"
+  | "differ"
+  | "no_word_timing"
+  | "no_breaks_today";
+
 export interface SingingMapSongRow {
   songId: string;
   title: string;
@@ -13,6 +19,8 @@ export interface SingingMapSongRow {
   /** False until the singing map is measured (the page measures on open). */
   measured: boolean;
   hasWordTiming: boolean;
+  /** Skipped: its lyrics don't fit the song, so its moments can't be judged. */
+  skipped: boolean;
   /** Breaks the TV shows today, from gaps between aligned words. */
   wordGapBreaks: number;
   /** Breaks from the singing map; null until measured. */
@@ -23,6 +31,8 @@ export interface SingingMapSongRow {
   toCheck: number;
   /** Answers given about the moments it shows now. */
   answers: BreakCheckAnswer[];
+  /** Why it's in the fixed set of songs to check by ear, or null. */
+  sample: BreaksSample | null;
 }
 
 /** What can be said about a moment, by ear. */
@@ -34,7 +44,9 @@ export type BreakCheckAnswer =
   | "bar_fine"
   | "no_bar"
   | "lyrics_match"
-  | "lyrics_dont_match";
+  | "lyrics_dont_match"
+  /** About the whole song (key "song"): its lyrics don't fit, so skip it. */
+  | "lyrics_wrong";
 
 /** An instrumental break, in the shape the player reads. */
 export interface BreakInterval {
@@ -72,7 +84,10 @@ export type BreaksMoment = MomentBase &
         end: number;
         /** A lyric line is on screen meanwhile, so this isn't a break. */
         onScreen: boolean;
+        /** Every line shown during it, joined with " / ". */
         lineText: string | null;
+        /** The part with lyrics on screen: first shown line to last. */
+        screen: Span | null;
       }
   );
 
@@ -95,6 +110,8 @@ export interface SingingMapSong {
   measuredAt: string | null;
   params: Record<string, number> | null;
   hasWordTiming: boolean;
+  /** Skipped: its lyrics don't fit the song, so its moments can't be judged. */
+  skipped: boolean;
   lead: Span[];
   /** null: the song has no backing vocals track. */
   backing: Span[] | null;

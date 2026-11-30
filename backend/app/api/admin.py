@@ -1,7 +1,7 @@
 """
 Admin endpoints: the overview, the background jobs page, worker status,
-failed songs, the Compare breaks page, the Compare word timing page and the
-Check vocal range page.
+failed songs, the Compare breaks page, the Compare word timing page, the
+Check vocal range page and the Compare bitrates page.
 """
 
 import logging
@@ -326,9 +326,11 @@ def list_singing_map_songs(
     """Every processed song with synced lyrics (no lyrics, no bars), with how
     many breaks each method finds, how many they disagree on and how many
     moments are still to check, plus a tally of every answer so far. Songs
-    with the most still to check come first, songs not measured yet last."""
+    with the most still to check come first, songs not measured yet last.
+    `sample` marks the fixed set of songs to check by ear and why each is in
+    it ("test_song", "differ", "no_word_timing", "no_breaks_today"), or null."""
     from app.repositories.break_check_repository import BreakCheckRepository
-    from app.services.singing_map_review import summarize, tally
+    from app.services.singing_map_review import mark_sample, summarize, tally
 
     songs = (
         db.query(DbSong)
@@ -337,6 +339,7 @@ def list_singing_map_songs(
     )
     answers = BreakCheckRepository(db).all_answers()
     rows = [summarize(song, answers.get(song.id, {})) for song in songs]
+    mark_sample(rows)
     rows.sort(
         key=lambda r: (
             r["disagreements"] is None,
@@ -584,3 +587,61 @@ def save_vocal_range_answers(
         raise HTTPException(status_code=404, detail=str(error)) from error
     except BadAnswer as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+# ---------------------------------------------------------------------------
+# Compare bitrates: each stem at 128k, 320k and lossless, by ear
+# ---------------------------------------------------------------------------
+
+
+@router.get("/bitrate-compare/songs")
+def list_bitrate_compare_songs(current_user: User = Depends(require_admin)):
+    """Songs the bitrate experiment script made samples for, with the blind
+    guesses so far."""
+    from app.services.bitrate_compare import list_songs
+
+    return list_songs()
+
+
+@router.get("/bitrate-compare/songs/{song_id}/{stem}/{version}")
+def get_bitrate_compare_sample(
+    song_id: str,
+    stem: str,
+    version: str,
+    current_user: User = Depends(require_admin),
+):
+    """One stem at one version (128, 320 or lossless), as FLAC. The MP3s are
+    decoded on disk so all three line up to the sample."""
+    from fastapi.responses import FileResponse
+
+    from app.services.bitrate_compare import NotFound, sample_path
+
+    try:
+        path = sample_path(song_id, stem, version)
+    except NotFound as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return FileResponse(path, media_type="audio/flac")
+
+
+class BitrateTrial(BaseModel):
+    song_id: str
+    stem: str
+    # "right", "wrong" or "cant_tell": the page knows which of A and B was 320k.
+    answer: str
+    at_seconds: float = 0
+
+
+@router.post("/bitrate-compare/trials")
+def save_bitrate_compare_trial(
+    body: BitrateTrial, current_user: User = Depends(require_admin)
+):
+    """Record one blind guess. Returns the list as GET does."""
+    from app.services.bitrate_compare import BadTrial, NotFound, list_songs, save_trial
+
+    try:
+        save_trial(body.song_id, body.stem, body.answer, body.at_seconds)
+    except NotFound as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except BadTrial as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return list_songs()

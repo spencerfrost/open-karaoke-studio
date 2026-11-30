@@ -6,6 +6,7 @@ Nothing here changes what the TV shows. The page exists to check, by ear,
 whether the map finds breaks as well as the word gaps or better.
 """
 
+import hashlib
 import json
 import logging
 from dataclasses import dataclass
@@ -38,7 +39,17 @@ BACKING_OFF_SCREEN_ANSWERS = ("bar_fine", "no_bar")
 BACKING_ON_SCREEN_ANSWERS = ("lyrics_match", "lyrics_dont_match")
 
 
+# An answer about the whole song rather than one moment: its lyrics don't fit
+# the recording (wrong song, or timestamps that can't match it), so none of
+# its moments can be judged. It takes the song out of the set to check.
+SONG_KEY = "song"
+SONG_ANSWERS = ("lyrics_wrong",)
+SONG_MOMENT: dict[str, Any] = {"kind": "song", "key": SONG_KEY}
+
+
 def allowed_answers(moment: dict[str, Any]) -> tuple[str, ...]:
+    if moment["kind"] == "song":
+        return SONG_ANSWERS
     if moment["kind"] == "break":
         return BREAK_ANSWERS
     return (
@@ -138,16 +149,37 @@ def build_moments(
       method's version ([start, end]) or None; `agree` is true when both found
       it and their ends are within AGREE_SECONDS.
     - `backing_only`: backing singing while the lead is silent, with whether
-      a lyric line is on screen then (`onScreen`, and that line's text).
+      a lyric line is on screen then (`onScreen`), the text of every line
+      shown during it (`lineText`, joined with " / "), and `screen`, the part
+      of the stretch from the first shown line to the last ([start, end], or
+      None when no line is on screen).
     """
     moments: list[dict[str, Any]] = []
 
-    unmatched_gaps = [_span(b) for b in word_gap_breaks]
-    for map_break in map_breaks:
-        mine = _span(map_break)
-        best = max(unmatched_gaps, key=lambda g: _overlap(mine, g), default=None)
-        if best is not None and _overlap(mine, best) > 0:
-            unmatched_gaps.remove(best)
+    # Pair each map break with the word-gap break it overlaps most, largest
+    # overlaps first, so a sliver of overlap with a neighbour can't take a
+    # word-gap break from the map break that really matches it.
+    mine_spans = [_span(b) for b in map_breaks]
+    gap_spans = [_span(b) for b in word_gap_breaks]
+    pairs = sorted(
+        (
+            (_overlap(m, g), i, j)
+            for i, m in enumerate(mine_spans)
+            for j, g in enumerate(gap_spans)
+            if _overlap(m, g) > 0
+        ),
+        reverse=True,
+    )
+    partner: dict[int, int] = {}
+    taken: set[int] = set()
+    for _, i, j in pairs:
+        if i not in partner and j not in taken:
+            partner[i] = j
+            taken.add(j)
+
+    for i, mine in enumerate(mine_spans):
+        if i in partner:
+            best = gap_spans[partner[i]]
             agree = (
                 abs(mine[0] - best[0]) <= AGREE_SECONDS
                 and abs(mine[1] - best[1]) <= AGREE_SECONDS
@@ -155,8 +187,9 @@ def build_moments(
             moments.append(_break_moment(mine, best, agree))
         else:
             moments.append(_break_moment(mine, None, False))
-    for gap in unmatched_gaps:
-        moments.append(_break_moment(None, gap, False))
+    for j, gap in enumerate(gap_spans):
+        if j not in taken:
+            moments.append(_break_moment(None, gap, False))
 
     lead = [tuple(i) for i in singing_map.get("lead") or []]
     backing = [tuple(i) for i in singing_map.get("backing") or []]
@@ -172,13 +205,28 @@ def build_moments(
             line is not None
             and _overlap((start, end), (line.start, line.end)) >= ON_SCREEN_MIN_SECONDS
         )
+        # The part of the stretch with lyrics on screen, and every line shown
+        # in it: a long stretch (crowd noise, say) can have its words only at
+        # the end, so that's the part to play and light up.
+        shown = [w for w in windows if _overlap((start, end), (w.start, w.end)) > 0]
+        screen = (
+            [
+                round(max(start, shown[0].start), 2),
+                round(min(end, shown[-1].end), 2),
+            ]
+            if on_screen and shown
+            else None
+        )
         moments.append(
             {
                 "kind": "backing_only",
                 "start": round(start, 2),
                 "end": round(end, 2),
                 "onScreen": on_screen,
-                "lineText": line.text if on_screen and line else None,
+                "lineText": (
+                    " / ".join(w.text for w in shown) if on_screen and shown else None
+                ),
+                "screen": screen,
             }
         )
 
@@ -223,7 +271,72 @@ def summarize(song: DbSong, answers: dict[str, str]) -> dict[str, Any]:
         # Moments still to listen to, and the answers about what it shows now.
         "toCheck": sum(1 for m in to_answer if m["key"] not in answers),
         "answers": answered,
+        "skipped": SONG_KEY in answers,
     }
+
+
+# The songs to check by ear before the TV switches to the map's breaks: the
+# known test songs, then a few of each kind of song the map should help or
+# could hurt. Songs where both methods agree on every break need no listen.
+SAMPLE_TEST_SONGS = {
+    # Incubus "Anna Molly": an intro, a backing-only ad-lib, a backing-only
+    # bridge, then the real break.
+    "a27fb804-fd69-4589-85d7-adc4225a774a": "test_song",
+    # A Perfect Circle "The Package": words held through instrumentals.
+    "efcfecb7-a055-440b-9394-2a6ffb112778": "test_song",
+}
+SAMPLE_SIZES = {
+    # Word timing and bars today, but the two disagree: is the map better?
+    "differ": 6,
+    # No word timing, so no bars today: does the map find the real breaks?
+    "no_word_timing": 5,
+    # Word timing but no bars today: really sung straight through, or missed?
+    "no_breaks_today": 5,
+}
+
+
+def _sample_group(row: dict[str, Any]) -> Optional[str]:
+    if row["songId"] in SAMPLE_TEST_SONGS:
+        return SAMPLE_TEST_SONGS[row["songId"]]
+    # Its lyrics don't fit the song: the next one in its group takes its place.
+    if row["skipped"] or not row["measured"]:
+        return None
+    # Nothing to listen to: every break agrees and no backing sings alone.
+    if row["toCheck"] == 0 and not row["answers"]:
+        return None
+    if not row["hasWordTiming"]:
+        return "no_word_timing"
+    if row["wordGapBreaks"] == 0:
+        return "no_breaks_today"
+    if row["disagreements"]:
+        return "differ"
+    return None
+
+
+def _stable_order(song_id: str) -> str:
+    """A fixed shuffle, so the sample doesn't change between visits."""
+    return hashlib.sha1(song_id.encode()).hexdigest()
+
+
+def mark_sample(rows: list[dict[str, Any]]) -> None:
+    """Set each row's `sample` to the reason it's on the list of songs to
+    check, or None. Songs already answered are picked first, so earlier
+    listening counts; the rest are a fixed shuffle, the same on every visit."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        row["sample"] = None
+        group = _sample_group(row)
+        if group == "test_song":
+            row["sample"] = group
+        elif group is not None:
+            groups.setdefault(group, []).append(row)
+    for group, size in SAMPLE_SIZES.items():
+        candidates = sorted(
+            groups.get(group, []),
+            key=lambda r: (not r["answers"], _stable_order(r["songId"])),
+        )
+        for row in candidates[:size]:
+            row["sample"] = group
 
 
 def tally(rows: list[dict[str, Any]]) -> dict[str, int]:
@@ -252,6 +365,7 @@ def detail(song: DbSong, answers: dict[str, str]) -> dict[str, Any]:
         "measuredAt": singing_map.get("measured_at"),
         "params": singing_map.get("params"),
         "hasWordTiming": comparison.has_word_timing,
+        "skipped": SONG_KEY in answers,
         "lead": [list(i) for i in lead],
         "backing": backing,
         # Backing while a line is on screen: what counts as singing for breaks.
@@ -286,7 +400,7 @@ def save_answers(
     db: Any, song: DbSong, items: list[dict[str, Any]], user_id: Optional[int]
 ) -> None:
     """Save answers ({"key", "answer"}, answer None to clear) about moments
-    the song shows now, and commit. A key it no longer shows, or an answer
+    the song shows now, or about the whole song (key SONG_KEY), and commit. A key it no longer shows, or an answer
     that doesn't fit the moment, raises BadAnswer and saves nothing."""
     from app.repositories.break_check_repository import BreakCheckRepository
 
@@ -294,6 +408,7 @@ def save_answers(
     if comparison.singing_map is None:
         raise BadAnswer("This song has no singing map yet")
     moments = {m["key"]: m for m in comparison.moments or []}
+    moments[SONG_KEY] = SONG_MOMENT
 
     checked = []
     for item in items:

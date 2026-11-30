@@ -12,6 +12,7 @@ from typing import Any, Callable, Optional, TypeVar
 from celery.utils.log import get_task_logger
 
 from app.services.lrc_offset_layer import (
+    APPLY_MIN_GAIN,
     SWEEP_FINE_REACH_SECONDS,
     SWEEP_FINE_STEP_SECONDS,
     SWEEP_MAX_SECONDS,
@@ -105,7 +106,7 @@ def _write_layer(
 def sweep_and_store(song_id: str) -> str:
     """Sweep one song's LRC and store the layer. Changes nothing the TV shows.
 
-    Returns "shift" (a shift passed the gate and waits for Apply shifts),
+    Returns "shift" (a shift gained APPLY_MIN_GAIN and waits for Apply shifts),
     "no_shift", "no_lyrics", "no_audio", "changed" (the lyrics changed while
     it ran; swept again next time) or "error".
     """
@@ -150,6 +151,8 @@ def sweep_and_store(song_id: str) -> str:
         return "error"
 
     rejection = _offset_rejection_reason(sweep)
+    if rejection is None and sweep["gain"] < APPLY_MIN_GAIN:
+        rejection = "gain_below_apply"
     layer: dict[str, Any] = {
         **base,
         "shift": sweep["shift"],

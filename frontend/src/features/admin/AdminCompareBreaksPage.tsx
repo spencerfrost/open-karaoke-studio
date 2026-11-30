@@ -10,6 +10,7 @@ import {
   useSingingMapSong,
   useSingingMapSongs,
   type BreakCheckAnswer,
+  type BreaksSample,
   type BreaksMoment,
   type SingingMapSong,
   type SingingMapSongRow,
@@ -33,6 +34,7 @@ import {
 } from "./review/usePlayhead";
 
 type Filter =
+  | "sample"
   | "to-check"
   | "checked"
   | "no-word-timing"
@@ -43,12 +45,20 @@ type Filter =
 const PLAY_BEFORE_SECONDS = 3;
 
 const FILTERS: Record<Filter, (row: SingingMapSongRow) => boolean> = {
+  sample: (row) => row.sample !== null,
   "to-check": (row) => row.measured && row.toCheck > 0,
-  checked: (row) => row.answers.length > 0 && row.toCheck === 0,
+  checked: (row) =>
+    row.skipped || (row.answers.length > 0 && row.toCheck === 0),
   "no-word-timing": (row) => !row.hasWordTiming,
   "no-breaks-today": (row) => row.hasWordTiming && row.wordGapBreaks === 0,
   all: () => true,
 };
+
+const NEVER: Span = [-1, -1];
+
+/** The answer key for the whole song, not one moment (see SONG_KEY in
+ * singing_map_review.py). */
+const SONG_KEY = "song";
 
 const span = ([start, end]: Span) => `${clock(start)}–${clock(end)}`;
 
@@ -56,6 +66,24 @@ const span = ([start, end]: Span) => `${clock(start)}–${clock(end)}`;
 function answerOptions(
   moment: BreaksMoment,
 ): { answer: BreakCheckAnswer; label: string }[] {
+  // A break only one method found comes down to "is anyone singing?", so
+  // the buttons say what was heard and which side that proves right.
+  if (moment.kind === "break" && moment.map && !moment.wordGaps) {
+    return [
+      { answer: "map_right", label: "Nobody's singing (map is right)" },
+      { answer: "today_right", label: "Someone's singing (today is right)" },
+      // A break is there, so today (no break) is wrong, and so are the map's times.
+      { answer: "both_wrong", label: "A break, but it starts or ends wrong" },
+    ];
+  }
+  if (moment.kind === "break" && !moment.map && moment.wordGaps) {
+    return [
+      { answer: "map_right", label: "Someone's singing (map is right)" },
+      { answer: "today_right", label: "Nobody's singing (today is right)" },
+      // A break is there, so the map (no break) is wrong, and so are today's times.
+      { answer: "both_wrong", label: "A break, but it starts or ends wrong" },
+    ];
+  }
   if (moment.kind === "break") {
     return [
       { answer: "map_right", label: "Map is right" },
@@ -66,12 +94,12 @@ function answerOptions(
   }
   return moment.onScreen
     ? [
-        { answer: "lyrics_match", label: "Lyrics match the backing" },
-        { answer: "lyrics_dont_match", label: "They don't" },
+        { answer: "lyrics_match", label: "Yes, those words are sung" },
+        { answer: "lyrics_dont_match", label: "No, something else" },
       ]
     : [
-        { answer: "bar_fine", label: "A bar here is fine" },
-        { answer: "no_bar", label: "Shouldn't be a bar" },
+        { answer: "bar_fine", label: "Yes, a break (nothing to sing)" },
+        { answer: "no_bar", label: "No, the singer sings here" },
       ];
 }
 
@@ -89,13 +117,24 @@ const TALLY: { answer: BreakCheckAnswer; label: string }[] = [
   { answer: "today_right", label: "Today right" },
   { answer: "both_wrong", label: "Both wrong" },
   { answer: "either_fine", label: "Either fine" },
-  { answer: "bar_fine", label: "Backing: bar fine" },
-  { answer: "no_bar", label: "Backing: no bar" },
-  { answer: "lyrics_match", label: "Backing: lyrics match" },
-  { answer: "lyrics_dont_match", label: "Backing: lyrics don't" },
+  { answer: "bar_fine", label: "2nd track: a break" },
+  { answer: "no_bar", label: "2nd track: sung" },
+  { answer: "lyrics_match", label: "2nd track: words sung" },
+  { answer: "lyrics_dont_match", label: "2nd track: words not sung" },
 ];
 
+/** Why a song is in the set to check, in words. */
+const SAMPLE_REASON: Record<BreaksSample, string> = {
+  test_song: "Test song",
+  differ: "Breaks today, the map disagrees",
+  no_word_timing: "No breaks today (no word timing)",
+  no_breaks_today: "Word timing, but no breaks today",
+};
+
+const isDone = (row: SingingMapSongRow) => row.measured && row.toCheck === 0;
+
 function describeRow(row: SingingMapSongRow): string {
+  if (row.skipped) return "Skipped: the lyrics don't fit the song";
   if (!row.measured) return "Not measured yet";
   const toCheck =
     row.toCheck > 0
@@ -114,23 +153,27 @@ function describeMoment(moment: BreaksMoment): {
   title: string;
   listen: string;
 } {
+  // "Backing" is the second vocal track from separation: real backing
+  // vocals, but also whispers, ad-libs and effects that don't sound like
+  // the main voice. Who sings doesn't matter for breaks, only whether
+  // the words on screen are being sung, so the questions ask that.
   if (moment.kind === "backing_only") {
     return moment.onScreen
       ? {
-          title: `Backing vocals only, ${span([moment.start, moment.end])}, with lyrics on screen`,
-          listen: `Not a break: the screen shows “${moment.lineText}”. Is that what the backing sings?`,
+          title: `Only the second vocal track, with lyrics on screen ${span(moment.screen ?? [moment.start, moment.end])}`,
+          listen: `The main vocal is silent here, but something is on the second track (backing vocals, whispers or effects). The screen shows “${moment.lineText}”. Are those words being sung or spoken here, by anyone?`,
         }
       : {
-          title: `Backing vocals only, ${span([moment.start, moment.end])}, no lyrics on screen`,
+          title: `Only the second vocal track, ${span([moment.start, moment.end])}, no lyrics on screen`,
           listen:
-            "Doesn't count as singing, so it can be part of a break. Would you want a bar here?",
+            "The main vocal is silent here, but something is on the second track (backing vocals, whispers or effects). No lyrics are on screen, so the map counts this as a break. Is it one?",
         };
   }
   if (moment.map && moment.wordGaps) {
     return moment.agree
       ? {
           title: `Break ${span(moment.map)}: both agree`,
-          listen: "Nothing to decide. Listen if you want to check the bar.",
+          listen: "Nothing to decide. Listen if you want to check the break.",
         }
       : {
           title: `Break: the map says ${span(moment.map)}, today says ${span(moment.wordGaps)}`,
@@ -142,13 +185,13 @@ function describeMoment(moment: BreaksMoment): {
     return {
       title: `Break ${span(moment.map)} from the map only`,
       listen:
-        "The TV shows no bar here today. Is anyone singing? If not, the map is right.",
+        "The TV shows no break here today. Is anyone singing, whispering or speaking the words?",
     };
   }
   return {
     title: `Break ${span(moment.wordGaps!)} shown today, not by the map`,
     listen:
-      "The map hears singing here. If someone is singing, the map is right.",
+      "The map hears singing here. Is anyone singing, whispering or speaking the words?",
   };
 }
 
@@ -159,11 +202,25 @@ const MomentRow: React.FC<{
   onAnswer: (answer: BreakCheckAnswer | null) => void;
   saving: boolean;
 }> = ({ moment, playhead, playFrom, onAnswer, saving }) => {
-  const playing = usePlayheadInside(
+  // Lit only while the playhead is inside the moment itself, not the lead-in
+  // the Play buttons start from, so the card marks the exact instant the
+  // break (or the backing stretch) begins and ends. A span a moment doesn't
+  // have is (-1, -1): never inside.
+  const mapSpan = moment.kind === "break" ? moment.map : null;
+  const todaySpan = moment.kind === "break" ? moment.wordGaps : null;
+  const inMap = usePlayheadInside(playhead, ...(mapSpan ?? NEVER));
+  const inToday = usePlayheadInside(playhead, ...(todaySpan ?? NEVER));
+  const inBacking = usePlayheadInside(
     playhead,
-    moment.start - PLAY_BEFORE_SECONDS,
-    moment.end,
+    ...(moment.kind === "backing_only"
+      ? (moment.screen ?? ([moment.start, moment.end] as Span))
+      : NEVER),
   );
+  const playing = inMap || inToday || inBacking;
+  // When both found the break at different times, one chip each, lit while
+  // the playhead is inside that method's break.
+  const showWhose =
+    moment.kind === "break" && !!mapSpan && !!todaySpan && !moment.agree;
   const { title, listen } = describeMoment(moment);
   const differs = moment.kind === "break" && !moment.agree;
   const isBreak = moment.kind === "break";
@@ -171,7 +228,7 @@ const MomentRow: React.FC<{
   return (
     <li
       className={cn(
-        "space-y-2 rounded-md border px-3 py-2.5 transition-colors",
+        "space-y-2 rounded-md border px-3 py-2.5",
         playing ? "border-primary/60 bg-primary/10" : "border-border/60",
       )}
     >
@@ -183,15 +240,27 @@ const MomentRow: React.FC<{
             Answered
           </Badge>
         )}
+        {showWhose && (
+          <>
+            <Badge variant={inToday ? "default" : "outline"}>Today</Badge>
+            <Badge variant={inMap ? "default" : "outline"}>Map</Badge>
+          </>
+        )}
         {differs && <Badge variant="accent">Differs</Badge>}
-        {!isBreak && <Badge variant="outline">Backing</Badge>}
+        {!isBreak && <Badge variant="outline">2nd vocal track</Badge>}
       </div>
       <p className="text-sm text-muted-foreground">{listen}</p>
       <div className="flex flex-wrap gap-2">
         <Button
           size="sm"
           variant="outline"
-          onClick={() => playFrom(moment.start - PLAY_BEFORE_SECONDS)}
+          onClick={() =>
+            playFrom(
+              (moment.kind === "backing_only" && moment.screen
+                ? moment.screen[0]
+                : moment.start) - PLAY_BEFORE_SECONDS,
+            )
+          }
         >
           <Play className="size-3.5" />
           {isBreak ? "Play the start" : "Play"}
@@ -390,6 +459,46 @@ const SongDetail: React.FC<{
   return (
     <div className="space-y-5">
       <SongSummary basics={basics} size="sm" />
+      {song?.skipped ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2">
+          <p className="text-sm">
+            Skipped: the lyrics don&apos;t fit this song, so its moments
+            can&apos;t be judged. Another song took its place in “Check these”.
+          </p>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={save.isPending}
+              onClick={() => answer([{ key: SONG_KEY, answer: null }])}
+            >
+              Undo
+            </Button>
+            <Button size="sm" onClick={selection.done}>
+              Next song
+            </Button>
+          </div>
+        </div>
+      ) : (
+        song && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+            <p>
+              Lyrics on the wrong lines, or at times that can&apos;t be right?
+              Then nothing here can be judged.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={save.isPending}
+              onClick={() =>
+                answer([{ key: SONG_KEY, answer: "lyrics_wrong" }])
+              }
+            >
+              Lyrics don&apos;t fit this song: skip it
+            </Button>
+          </div>
+        )
+      )}
       <StemPreview
         songId={row.songId}
         onTimeChange={playhead.set}
@@ -493,15 +602,17 @@ const SongDetail: React.FC<{
 };
 
 /**
- * Instrumental breaks (the bar between lines on the TV) worked out two ways:
+ * Instrumental breaks (the countdown line between lyrics on the TV) worked out two ways:
  * from the singing map (when the lead and backing vocals are singing, read
  * from the stems) and from gaps between aligned words, which is what the TV
  * shows today. For checking by ear which is better; it changes nothing.
  */
 const AdminCompareBreaksPage: React.FC = () => {
   const { data, isLoading, error } = useSingingMapSongs();
-  const [filter, setFilter] = useState<Filter>("to-check");
+  const [filter, setFilter] = useState<Filter>("sample");
   const songs = data?.songs;
+  const sample = songs?.filter(FILTERS.sample) ?? [];
+  const sampleDone = sample.filter(isDone).length;
   const tally = data?.tally ?? {};
   const answered = Object.values(tally).reduce((sum, n) => sum + (n ?? 0), 0);
   // A song stays listed while it's open, even once it's checked, so the
@@ -525,11 +636,33 @@ const AdminCompareBreaksPage: React.FC = () => {
       toolbar={
         <div className="space-y-3">
           <p className="text-sm text-muted-foreground">
-            The bar between lyric lines, worked out two ways: from when the
-            vocals are actually singing (the map), and from gaps between the
-            timed words (what the TV shows today). Each song lists the moments
-            where they differ. Press play, listen, and say which was right.
+            A break is where nobody sings: the TV shows a countdown line between
+            the lyrics until the next line. Breaks are worked out two ways: from
+            when the vocals are actually singing (the map), and from gaps
+            between the timed words (what the TV shows today). Each song lists
+            the moments where they differ. Press play, listen, and say which was
+            right.
           </p>
+          {sample.length > 0 && (
+            <p className="text-sm">
+              {sampleDone === sample.length ? (
+                <>
+                  <span className="font-medium">
+                    All {sample.length} songs in “Check these” are done.
+                  </span>{" "}
+                  That&apos;s enough to decide whether the map is ready.
+                </>
+              ) : (
+                <>
+                  <span className="font-medium tabular-nums">
+                    {sampleDone} of {sample.length}
+                  </span>{" "}
+                  songs in “Check these” done. Open each one, play every moment,
+                  and answer. That&apos;s all the listening needed.
+                </>
+              )}
+            </p>
+          )}
           {answered > 0 && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
               <span className="font-medium">
@@ -556,6 +689,11 @@ const AdminCompareBreaksPage: React.FC = () => {
             value={filter}
             onChange={(value) => setFilter(value as Filter)}
             chips={[
+              {
+                value: "sample",
+                label: "Check these",
+                count: sample.length - sampleDone,
+              },
               {
                 value: "to-check",
                 label: "To check",
@@ -584,7 +722,7 @@ const AdminCompareBreaksPage: React.FC = () => {
       empty={
         <ReviewEmpty icon={AudioLines} title="No songs here">
           Only songs with synced lyrics are listed: without them there are no
-          bars.
+          breaks.
         </ReviewEmpty>
       }
       renderRow={(row) => (
@@ -594,6 +732,11 @@ const AdminCompareBreaksPage: React.FC = () => {
           <p className="mt-1 text-xs text-muted-foreground">
             {describeRow(row)}
           </p>
+          {filter === "sample" && row.sample && (
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {SAMPLE_REASON[row.sample]}
+            </p>
+          )}
         </>
       )}
       renderDetail={(row, selection) => (

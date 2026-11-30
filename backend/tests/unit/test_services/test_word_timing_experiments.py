@@ -8,6 +8,7 @@ from app.services import word_timing_experiments as wte
 
 SONG = "11111111-1111-1111-1111-111111111111"
 CONTROL = "22222222-2222-2222-2222-222222222222"
+LONG = "33333333-3333-3333-3333-333333333333"
 
 
 def word(line: int, start: float, end: float | None = None) -> dict:
@@ -85,6 +86,46 @@ def test_moments_can_compare_ends():
     assert [m["key"] for m in found] == ["line:0"]
     assert found[0]["meanShift"] == 4.5
     assert found[0]["end"] == 12.0
+
+
+def test_sample_takes_the_start_middle_and_end():
+    found = [{"key": f"line:{i}"} for i in range(10)]
+    picked = [m["key"] for m in wte.sample(found, 2)]
+    assert picked == ["line:0", "line:1", "line:4", "line:5", "line:8", "line:9"]
+
+
+def test_sample_keeps_a_short_song_whole():
+    found = [{"key": f"line:{i}"} for i in range(5)]
+    assert wte.sample(found, 2) == found
+
+
+def test_sampled_experiment_asks_only_about_the_sample(experiment):
+    meta = json.loads((experiment / "meta.json").read_text())
+    meta["samplePerPart"] = 1
+    (experiment / "meta.json").write_text(json.dumps(meta))
+    # Seven lines, every one moved by 3 s: a whole-song shift.
+    lead = [word(i, i * 10.0) for i in range(7)]
+    mix = [word(i, i * 10.0 + 3) for i in range(7)]
+    (experiment / "results" / f"{LONG}.json").write_text(
+        json.dumps(
+            {
+                "id": LONG,
+                "title": "Long",
+                "artist": "A",
+                "group": "worst",
+                "lead": {"words": lead},
+                "mix": {"words": mix},
+            }
+        )
+    )
+
+    detail = wte.song_detail("exp", LONG)
+    assert [m["key"] for m in detail["moments"]] == ["line:0", "line:3", "line:6"]
+    row = next(r for r in wte.list_songs("exp")["songs"] if r["songId"] == LONG)
+    assert row["moments"] == 3
+    # A line left out of the sample can't be answered.
+    with pytest.raises(wte.BadAnswer):
+        wte.save_answers("exp", LONG, [{"key": "line:1", "answer": "a_right"}])
 
 
 def test_list_orders_by_group_and_counts_answers(experiment):
