@@ -25,7 +25,7 @@ import re
 from typing import Any, Mapping, Optional, Sequence, TypedDict
 
 from app.services.lyrics_analysis import LRC_LINE_PATTERN, parse_lrc_lines
-from app.services.lyrics_line_fixes import line_key
+from app.services.lyrics_line_fixes import format_lrc_timestamp, line_key
 
 logger = logging.getLogger(__name__)
 
@@ -95,13 +95,6 @@ def split_words_into_lines(words: Sequence[Mapping[str, Any]]) -> list[list[Any]
     if current:
         lines.append(current)
     return [part for line in lines for part in _cut_long_line(line)]
-
-
-def format_lrc_timestamp(seconds: float) -> str:
-    total_centiseconds = max(0, int(round(seconds * 100)))
-    minutes, centiseconds = divmod(total_centiseconds, 6000)
-    secs, centis = divmod(centiseconds, 100)
-    return f"[{minutes:02d}:{secs:02d}.{centis:02d}]"
 
 
 # ---------------------------------------------------------------------------

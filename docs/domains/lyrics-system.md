@@ -74,7 +74,7 @@ consistent.
 A `lyrics_line_fixes` table
 ([lyrics_line_fix.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/db/models/lyrics_line_fix.py))
 holds lines a host fixed on the stage, a layer every job puts back over whatever lyrics it stores
-(see [Line fixes](#line-fixes-a-host-fixes-one-line-on-the-stage)).
+(see [Line fixes](#line-fixes-a-host-fixes-lines-on-the-stage)).
 
 A separate `lyrics_reports` table
 ([lyrics_report.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/db/models/lyrics_report.py)) records "these lyrics are
@@ -204,7 +204,7 @@ honest version:
 | `POST …/analyze/apply` (section breaks) — no frontend caller | S | ✅ | ❌ | ❌ |
 | `POST …/analyze/offset/apply` (RMS estimator) — no frontend caller | S | ✅ | ❌ | ❌ |
 | `POST …/reports/{id}/undo` | restores P + S | ✅ | ✅ | ✅ |
-| `POST /api/lyrics/songs/{id}/line-fixes` and `DELETE /api/lyrics/line-fixes/{id}` | one line of S and its twin in P | only that line's words (retexted on their old timing) | ❌ | ❌, `align_lyrics_line` times the one line |
+| `POST /api/lyrics/songs/{id}/line-fixes` and `DELETE /api/lyrics/line-fixes/{id}` | up to a few lines in a row of S, and their twins in P | only those lines' words (kept words keep their times, new ones take the replaced words' time) | ❌ | ❌, `align_lyrics_words` times just the new words |
 | `prefetch_song_lyrics` / start of `align_song_lyrics` | P or S, **only if empty** | when it writes S | ❌ | — |
 | `align_song_lyrics` success paths | S (always the aligned text) + W; P on re-time/ASR | — | ❌ | — |
 
@@ -273,7 +273,7 @@ returns an ordered list of `{content, source_type, source, persist}`:
    dropped too, *including the stored lyrics*.
 4. Sorted: stored before remote, synced before plain.
 5. After synced candidates are [formatted](#the-alignment-waterfall), every
-   [line fix](#line-fixes-a-host-fixes-one-line-on-the-stage) is put on its line in each candidate.
+   [line fix](#line-fixes-a-host-fixes-lines-on-the-stage) is put on its lines in each candidate.
    A candidate whose fixed words were reported as wrong is dropped, and candidates that read the
    same once fixed are kept once. `prefetch_song_lyrics` does the same before storing.
 
@@ -455,11 +455,13 @@ its lyrics in step: `SongAudioPreview` reports its position every frame, and cli
 the audio there. [StemPreview](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/admin/review/StemPreview.tsx) plays the
 separated stems.
 
-## Line fixes: a host fixes one line on the stage
+## Line fixes: a host fixes lines on the stage
 
-On the stage, a host points at a wrong line (or presses E for the line being sung) and types its
-words ([player-stage.md](player-stage.md#fixing-a-line) has the screen side). The fix is the
-human layer: it is kept over every later job, and only that line's timing is touched.
+On the stage, a host points at a wrong line (or presses E for the line being sung) and types
+([player-stage.md](player-stage.md#fixing-lines) has the screen side). The editor holds that line
+and the sung lines right before and after it, so a fix can change words, split a line, join two,
+or move a word to the line before or after. The fix is the human layer: it is kept over every
+later job, and only the changed words' timing is touched.
 
 ```mermaid
 sequenceDiagram
@@ -467,58 +469,77 @@ sequenceDiagram
     participant TV as Stage (host)
     participant API as POST /lyrics/songs/{id}/line-fixes
     participant DB as songs + lyrics_line_fixes
-    participant T as align_lyrics_line (lyrics queue)
+    participant T as align_lyrics_words (lyrics queue)
 
-    TV->>API: line_start + old_text (as shown), new_text
-    API->>DB: find the line by time and text (409 if it's gone)
-    API->>DB: write the line in S (and P), and its new words in W on the line's old timing
-    API->>DB: one fix row per line: old text, new text, its neighbours, its place
-    API-)T: song, line index, text, aligned_at of W
-    T->>T: force-align the line from the previous line's end<br/>to the next line's start
-    T->>DB: patch its words into W, if the line still reads the text<br/>and W is still that aligned_at
+    TV->>API: line_start of the first line, old_text (up to 3 lines as shown), new_text
+    API->>DB: find the lines by time and text (409 if they're gone)
+    API->>API: leave out lines that didn't change at the top and bottom
+    API->>DB: write the lines in S (and P). Compare old and new words as one run:<br/>kept words keep their times, new words take the replaced words' time
+    API->>DB: one fix row per stretch: first text, new text, its neighbours, its place
+    API-)T: song, block, runs of new words, aligned_at of W (only if there are new words)
+    T->>T: force-align each run from the word before it to the word after<br/>(at most 1 s before / 2 s after the run)
+    T->>DB: patch the runs into W, move lines that start on a re-timed word,<br/>if the lines still read the text and W is still that aligned_at
     TV->>API: polls the fixes until alignStatus leaves "pending",<br/>then reads the word timing again
 ```
 
 [lyrics_line_fix_service.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_line_fix_service.py)
 saves and undoes fixes; [lyrics_line_fixes.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_line_fixes.py)
-finds lines and patches words; [lyrics_line_tasks.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/lyrics_line_tasks.py)
+finds lines and works out word timing; [lyrics_line_tasks.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/lyrics_line_tasks.py)
 is the task.
 
+- **A fix is a block of lines.** `old_text` and `new_text` are lines joined by "\n": up to 3 in
+  (what the editor shows) and up to 6 out. Changing a line's words is 1 → 1, a split 1 → 2, a
+  join 2 → 1, a word moved to the next line 2 → 2. Lines that read the same at the top and bottom
+  of what the editor sent are left out, so fixing one line of the three is a one-line fix.
+- **Times belong to words.** Saving compares the block's old words with its new ones as one run,
+  line breaks left out (`retime_block`, `difflib` on words without case or punctuation). A word
+  still there keeps its start, end and score, whichever line it is on now, so a split, a join or a
+  moved word needs no new timing and is `aligned` at once. Words that replace others share their
+  time ("nowhere" → "no way": the two words split "nowhere"'s span); typed-in words share the gap
+  they were typed into. Only those are timed again.
+- **Where a line starts.** A line whose first word began the same line before (words before it
+  on that line deleted, not moved) keeps its LRC time. Any other line starts when its first word
+  does: a split's second half, or the line a word moved to. Line times stay between the LRC lines
+  either side of the block.
+- **Without word timing** the old words' times are spread over their LRC lines, and the new
+  lines' times come from that estimate. That is also how a fix goes back on fetched lyrics (see
+  below); the whole-song alignment that follows times the words.
 - **Not a hand-pick.** A fix doesn't set `lyrics_hand_picked_at` and doesn't queue a whole-song
   alignment, so remote lyrics can still replace the rest of the song; the fix goes back on them.
-- **One row per line.** Fixing a fixed line again updates its row, which keeps the line's first
-  text. A row counts as this line's only when a neighbour or the LRC time matches as well as the
-  words, so a lost fix isn't taken for another line that reads the same. Typing the first text
-  back removes the row. Undo puts the first text back while the lyrics
-  still show the fix, and otherwise only removes the row.
-- **Finding the line again.** Line numbers and timestamps move under a fix (re-timing, break
-  lines, a fetched LRC with a line more or less), so a fix keeps what is stable: lines reading its
-  old or new words (compared without case or punctuation) are candidates, ranked by how many of
-  the neighbouring sung lines match, then by being the same one of those candidates counting from
-  the start, then by closeness in time. That keeps a fix on the right one of a repeated chorus
-  line.
+- **One row per stretch.** A fix touching lines another fix covers merges with it into one row,
+  which keeps the stretch's first text. A row counts as these lines' only when a neighbour or the
+  LRC time matches as well as the words, so a lost fix isn't taken for other lines that read the
+  same. Typing the first text back removes the row. Undo puts the first lines back while the
+  lyrics still show the fix (through the same word comparison, so undoing a split needs no new
+  timing), and otherwise only removes the row.
+- **Finding the lines again.** Line numbers and timestamps move under a fix (re-timing, break
+  lines, a fetched LRC with a line more or less), so a fix keeps what is stable: sung lines in a
+  row that read its old or new lines, line for line (compared without case or punctuation), are
+  candidates, ranked by how many of the sung lines either side of the block match, then by being
+  the same one of those candidates counting from the start, then by closeness in time. That keeps
+  a fix on the right one of a repeated chorus line. Fixes go back oldest first, so a fix saved
+  next to an earlier split finds the split's lines as its neighbours.
 - **Every job keeps fixes.** `align_song_lyrics` and `prefetch_song_lyrics` apply them to every
   candidate (see [Candidates](#candidates)), so a re-time, an offset correction or a new fetch
   stores the fixed text. The ASR fallback, which stores a transcript only when no lyrics exist,
   doesn't: its words are timed to the transcript text.
-- **Lost fixes.** A fix with no candidate line changes nothing and is listed (`shown: false`) in
+- **Lost fixes.** A fix with no candidate block changes nothing and is listed (`shown: false`) in
   the song dialog's **Fixed lines** tab and on the admin **Lost line fixes** page
   ([AdminLostLineFixesPage.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/admin/AdminLostLineFixesPage.tsx)).
-- **Timing one line.** The window runs from the previous sung line's last word to the next sung
-  line's first word. A neighbour without words uses its LRC time (the previous one's start, so
-  this line's own time opens the window instead); the first line opens 5 s early, the last runs
-  10 s on. Words are checked against the line's text word for word. A
-  full GPU waits and retries like a whole-song run.
-- **The line always has words.** Saving puts the new words on the timing the line had
-  (`carry_line_words`): each word keeps its own times when the count is the same, otherwise they
-  share the line's span evenly with score 0. A fix that only changes case or punctuation is
-  `aligned` at once and queues nothing. If the task fails or can't run (no vocals, a language
-  without word timing), the line stays on that carried timing.
-- **When the task steps aside.** It runs while the line still reads its text and W has the
-  `aligned_at` the save patched, so fixes to other lines and offset shifts don't stop it. A line
-  edited again has its own task. Replaced lyrics or a new whole-song W were timed as a song, and
-  the task settles the fix (`aligned` if the lyrics show it and W exists, else `no_timing`), so a
-  fix never stays `pending`.
+- **Timing the new words.** Each run of new words is aligned in its own window (`span_window`):
+  from the end of the word before to the start of the word after, but never opening more than 1 s
+  before the run's current start or running more than 2 s past its end. A wider window lets the
+  aligner stretch a first word back over the silence before it. With no word before, the window
+  opens 5 s early; with none after, it runs 10 s on. All runs go to the aligner in one call, and
+  the words back are checked against the runs word for word. Lines that start on a re-timed word
+  move with it. A full GPU waits and retries like a whole-song run.
+- **The lines always have words.** If the task fails or can't run (no vocals, a language without
+  word timing), the new words stay on the time of the words they replaced.
+- **When the task steps aside.** It runs while the block still reads its lines with a word for
+  each of their words, and W has the `aligned_at` the save patched, so fixes to other lines and
+  offset shifts don't stop it. Lines edited again have their own task. Replaced lyrics or a new
+  whole-song W were timed as a song, and the task settles the fix (`aligned` if the lyrics show
+  it and W exists, else `no_timing`), so a fix never stays `pending`.
 - **Who.** Hosts and admins; the lost list is admin only.
 
 ## Feedback: "How were the lyrics?" after each song
@@ -572,8 +593,9 @@ The admin page **Compare word timing**
 route `/admin/compare-word-timing`) checks alignment experiments by ear. An experiment script
 aligns test songs two ways and writes both timings to a gitignored folder on the machine it runs
 on; [word_timing_experiments.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/word_timing_experiments.py)
-reads that folder, never the database. Each song lists the lines whose two timings differ, each
-shown both ways as word blocks on one time axis and as words that light up while it plays, with
+reads that folder (the one experiment from the database is the LRC offset sweep's, below). Each
+song lists the lines whose two timings differ, or, when the experiment's `samplePerPart` is set,
+that many from each of the start, middle and end of the song. Each line is shown both ways as word blocks on one time axis and as words that light up while it plays, with
 the TV's crammed-line rule marking lines the TV would sweep. Answers (which timing is right, both
 wrong, can't tell) are saved in the experiment's folder. The first experiment,
 [align_on_mix.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/scripts/experiments/align_on_mix.py),
@@ -615,7 +637,7 @@ layer ([lrc_offset_layer.py](https://github.com/spencerfrost/open-karaoke-studio
 
 ```mermaid
 flowchart LR
-    Sweep["missing / all<br/><i>re-align at −12…+12 s in 1 s steps,<br/>then 0.1 s steps within 0.5 s<br/>of a best shift that isn't 0</i>"] --> Gate{"passes the<br/>waterfall's gate?"}
+    Sweep["missing / all<br/><i>re-align at −12…+12 s in 1 s steps,<br/>then 0.1 s steps within 0.5 s<br/>of a best shift that isn't 0</i>"] --> Gate{"passes the waterfall's gate<br/>and gains ≥ 0.07?"}
     Gate -->|no| Kept["layer stored,<br/>nothing waiting"]
     Gate -->|yes| Waiting["layer stored with the shifted words;<br/>lrc_offset_pending_shift set"]
     Waiting --> Compare["Compare word timing:<br/>today's timing vs shifted"]
@@ -627,10 +649,16 @@ flowchart LR
   shift when it passes, and answers from Compare word timing), with `lrc_offset_version`,
   `lrc_offset_lrc_md5` (the synced lyrics it measured) and `lrc_offset_pending_shift`. Most
   songs take 25 alignments, about half a minute on the GPU.
-- **The gate is the waterfall's** (`_offset_rejection_reason`: a shift other than 0, a gain of
-  at least 0.03 and a score of at least 0.3). Passing songs are listed on Compare word timing
-  as the `lrc_offset_sweep` experiment, read from the database, so the shifts can be heard
-  first. A gain of 0.06 or more is grouped `clear`, less `borderline`.
+- **The gate is the waterfall's, plus a higher gain.** A shift must pass
+  `_offset_rejection_reason` (a shift other than 0, a gain of at least 0.03 and a score of at
+  least 0.3) and gain at least `APPLY_MIN_GAIN` (0.07). These songs already align, so a wrong
+  shift spoils timing that works: checked by ear, shifts under 0.07 made songs with unusual
+  singing worse, and shifts from 0.07 up were right. A shift that passes the waterfall but not
+  0.07 is stored with the rejection `gain_below_apply`. Waiting songs are listed on Compare
+  word timing as the `lrc_offset_sweep` experiment, read from the database, so the shifts can
+  be heard first. A shift moves every line, so each song asks about only two lines each from
+  its start, middle and end. Answers are spot checks: Apply shifts every song listed, heard or
+  not.
 - **Apply** shifts and re-aligns only songs whose sweep is current, the same way the waterfall
   stores an offset correction. The layer then describes the shifted LRC, so the song isn't
   swept again. A shift that no longer aligns well enough is left alone.
@@ -718,8 +746,9 @@ The two parsers also disagree in smaller ways. The backend accepts `[mm:ss]` wit
 and the frontend doesn't. The frontend sorts lines by timestamp and the backend doesn't. They
 agree for typical LRCLIB text (no header lines, no bare `[mm:ss]`), which is why this rarely
 shows. `attachWordTimestamps` does not trust `line_index` on its own. It cross-checks each word
-group against "the last line whose timestamp is ≤ the word's start", with 0.8s of tolerance, and
-falls back to timestamp matching when they disagree. `getInstrumentalTargetLineIndex` in the
+group against "the last line whose timestamp is ≤ the group's start", with 0.8s of tolerance, and
+falls back to timestamp matching when they disagree. A group's start is its second word's, since
+alignment often stretches a line's first word back over the gap before it. `getInstrumentalTargetLineIndex` in the
 renderer has the same distrust built in. Its comment says so outright: *"backend line indexes use
 a different namespace"*.
 
@@ -739,8 +768,8 @@ All of these write through `useUpdateSong` → `PATCH /api/songs/{id}`:
 | Song dialog → Lyrics tab | [song-details/tabs/LyricsTab.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/songs/components/song-details/tabs/LyricsTab.tsx) | Edit plain, edit synced, search for each, clear word timings, view the raw word JSON |
 | Admin review pages | `LyricsFixButtons` in SongActions.tsx | Search, paste |
 
-One edit doesn't go through that PATCH: **Fix this line** on the stage, which fixes a single line
-through its own endpoint (see [Line fixes](#line-fixes-a-host-fixes-one-line-on-the-stage)).
+One edit doesn't go through that PATCH: **Fix this line** on the stage, which fixes a few lines in
+a row through its own endpoint (see [Line fixes](#line-fixes-a-host-fixes-lines-on-the-stage)).
 
 The shared dialogs are [LyricsFetchDialog.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/components/LyricsFetchDialog.tsx)
 (defaults to the syncedlyrics provider and falls back to LRCLIB when it finds nothing; results

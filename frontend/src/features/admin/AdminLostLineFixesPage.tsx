@@ -95,7 +95,7 @@ const AdminLostLineFixesPage: React.FC = () => {
             <Badge variant="outline" className="mr-1">
               Fixed
             </Badge>
-            {fix.newText}
+            {fix.newText.split("\n").join(" / ")}
           </p>
         </>
       )}

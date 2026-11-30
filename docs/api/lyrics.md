@@ -322,9 +322,9 @@ report, which lifts the rejection, and re-aligns.
 
 ## Line Fixes
 
-A host fixes one line on the stage while the song plays. The fix is kept for good: every later
-lyrics job (re-time, new fetch, re-alignment) puts the fixed text back on its line. Fixes need a
-host or admin account.
+A host fixes lines on the stage while the song plays: their words, or where one line ends and the
+next begins. The fix is kept for good: every later lyrics job (re-time, new fetch, re-alignment)
+puts the fixed lines back. Fixes need a host or admin account.
 
 ### Save a Line Fix
 
@@ -333,25 +333,33 @@ POST /api/lyrics/songs/{song_id}/line-fixes
 ```
 
 ```json
-{ "line_start": 14.0, "old_text": "Is this just fantasty", "new_text": "Is this just fantasy" }
+{
+  "line_start": 14.0,
+  "old_text": "Is this just fantasty\nCaught in a landslide",
+  "new_text": "Is this just fantasy, caught\nin a landslide"
+}
 ```
 
-`line_start` (seconds) and `old_text` are the line as the screen shows it. The new text
-replaces that line of the synced lyrics (and the same line of the plain lyrics) straight away. Only
-that line's word timing changes: the new words take over the timing the line had, and
-`align_lyrics_line` then times them inside the line's window. The song is not marked hand-picked
-and nothing else is re-aligned.
+`line_start` (seconds) is the first line's time and `old_text` up to three lines in a row
+("\n"-joined), as the screen shows them. `new_text` is what they read now, up to six lines: a
+line may be split, two joined, or words moved between them. Lines that read the same at the top
+and bottom are left out of the fix. The new lines replace those lines of the synced lyrics (and
+the same lines of the plain lyrics) straight away. Only those lines' word timing changes: words
+still there keep their own times, wherever they moved; new words take the time of the words they
+replaced, and `align_lyrics_words` then times just them. A line starts when its first word does,
+unless that word began the same line before. The song is not marked hand-picked and nothing else
+is re-aligned.
 
-Fixing a line that already has a fix updates that fix, which keeps the line's first text as its
-`oldText`. Typing the first text back removes the fix, and `fix` comes back `null`.
+A fix touching lines that already have a fix merges with it, which keeps the stretch's first
+text as its `oldText`. Typing the first text back removes the fix, and `fix` comes back `null`.
 
 ```json
 {
   "fix": {
     "id": 7,
     "songId": "…",
-    "oldText": "Is this just fantasty",
-    "newText": "Is this just fantasy",
+    "oldText": "Is this just fantasty\nCaught in a landslide",
+    "newText": "Is this just fantasy, caught\nin a landslide",
     "lineStart": 14.0,
     "fixedBy": "spencer",
     "createdAt": "2026-11-11T21:04:10",
@@ -359,20 +367,22 @@ Fixing a line that already has a fix updates that fix, which keeps the line's fi
     "alignStatus": "pending",
     "shown": true
   },
-  "lineIndex": 1,
-  "text": "Is this just fantasy"
+  "firstLine": 1,
+  "lines": ["Is this just fantasy, caught", "in a landslide"]
 }
 ```
 
-`alignStatus` is `pending` while the line's words are timed, then `aligned` or `failed` (the words
-stay on the line's old timing). It is `aligned` straight away when only case or punctuation
-changed, since the words keep their own timing; `no_timing` when the song has no word timing to
-patch, no vocals, or a language without word timing. `shown` is false when the lyrics no longer
-show the fix.
+`firstLine` and `lines` are the changed lines as they read now. `alignStatus` is `pending` while
+the new words are timed, then `aligned` or `failed` (the words stay on the time of the words they
+replaced). It is `aligned` straight away when every word was already sung there (a split, a join,
+a moved word, or only case or punctuation changed); `no_timing` when the song has no word timing
+to patch, no vocals, or a language without word timing. `shown` is false when the lyrics no
+longer show the fix.
 
-Errors: `404` unknown song; `409` the line isn't in the stored lyrics any more (they changed since
-it was shown); `422` the song has no synced lyrics, or the text is empty, more than one line,
-longer than 300 characters, or what the line already says.
+Errors: `404` unknown song; `409` the lines aren't in the stored lyrics any more (they changed
+since they were shown); `422` the song has no synced lyrics, or `old_text` is more than three
+lines, or the new text is empty, more than six lines, has a line longer than 300 characters, or
+is what the lines already say.
 
 ### List a Song's Line Fixes
 
@@ -388,8 +398,8 @@ The song's fixes, oldest first, each shaped like `fix` above. `404` for an unkno
 DELETE /api/lyrics/line-fixes/{fix_id}
 ```
 
-Removes the fix. While the lyrics still show it, the line's first text goes back and its words are
-timed again; otherwise only the fix is removed. `404` for an unknown fix.
+Removes the fix. While the lyrics still show it, the lines' first text goes back (words still
+there keep their times; any others are timed again); otherwise only the fix is removed. `404` for an unknown fix.
 
 ```json
 { "restored": true, "songId": "…" }

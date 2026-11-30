@@ -604,17 +604,19 @@ How it works: [Lyrics System](/domains/lyrics-system).
 
 ---
 
-### Fix a Line on the Stage
-**As the host, I want to fix a wrong line while it's on the TV** so it's right every time the
-song is sung after.
+### Fix Lines on the Stage
+**As the host, I want to fix wrong lines while they're on the TV** so they're right every time
+the song is sung after.
 
 **Features:**
 - Pointing at a line on the stage shows **Fix this line**; E opens the line being sung
-- The line's words open in a text box in place; playback keeps going. Enter saves, Cancel closes
-- Only that line changes, and only its words are timed again; the rest of the song keeps its
-  timing. Until its words are timed, they light up on the line's old timing
-- A fix is kept for good: fetching new lyrics or timing the song again puts it back on its line
-- Fixes are listed in the song's Lyrics tab with Undo. Fixes whose line is no longer in the
+- The line opens in a text box in place, with the lines right before and after it; playback keeps
+  going. Fix words, press Enter to split a line, delete a line break to join two, or move a word
+  to the next line. Ctrl+Enter saves, Cancel closes
+- Words that are still there keep their timing, wherever they moved. Only new words are timed
+  again; until then they light up on the time of the words they replaced
+- A fix is kept for good: fetching new lyrics or timing the song again puts it back on its lines
+- Fixes are listed in the song's Lyrics tab with Undo. Fixes whose lines are no longer in the
   lyrics are listed on the admin **Lost line fixes** page
 - Hosts and admins only
 

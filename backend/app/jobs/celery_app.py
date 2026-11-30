@@ -77,7 +77,7 @@ celery.conf.update(
         "detect_song_album_art_video": {"queue": "enrichment"},
         "update_song_step": {"queue": "enrichment"},
         "align_song_lyrics": {"queue": "lyrics"},
-        "align_lyrics_line": {"queue": "lyrics"},
+        "align_lyrics_words": {"queue": "lyrics"},
         "fingerprint_single_song": {"queue": "enrichment"},
         "enrich_song_artist_credits": {"queue": "enrichment"},
         "batch_fingerprint_songs": {"queue": "enrichment"},

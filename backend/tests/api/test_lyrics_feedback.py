@@ -146,8 +146,12 @@ def test_the_summary_counts_answers_about_what_the_song_shows_now(client, db):
         singer_name="Alex", song_id=song_id, position=1, session_id=session_id
     )
     db.add(second_item)
-    db.add(PerformanceHistory(song_id=song_id, singer_name="Sam", finished_at=utc_now()))
-    db.add(PerformanceHistory(song_id=song_id, singer_name="Alex", finished_at=utc_now()))
+    db.add(
+        PerformanceHistory(song_id=song_id, singer_name="Sam", finished_at=utc_now())
+    )
+    db.add(
+        PerformanceHistory(song_id=song_id, singer_name="Alex", finished_at=utc_now())
+    )
     db.commit()
     _answer(client, second_item.id, "a_bit_off")
 

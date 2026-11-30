@@ -241,4 +241,33 @@ describe("attachWordTimestamps", () => {
     ]);
     expect(result[2].words?.map((word) => word.word)).toEqual(["-we?"]);
   });
+
+  it("keeps a line's words on it when only the first word is stretched early", () => {
+    // Shape taken from "Seasons" (Yoshi 2.0): re-aligning one line stretched
+    // its first word back over the 3s gap before it. The rest of the line
+    // still starts at its LRC time.
+    const lines = parseLrc(
+      [
+        "[00:33.290]It's okay",
+        "[00:37.700]Cause everything happens for a reason",
+      ].join("\n"),
+    );
+
+    const words: WordTimestamp[] = [
+      { word: "It's", start: 33.29, end: 33.53, line_index: 0 },
+      { word: "okay", start: 33.75, end: 34.47, line_index: 0 },
+      { word: "Cause", start: 34.53, end: 37.86, line_index: 1 },
+      { word: "everything", start: 38.14, end: 39.12, line_index: 1 },
+      { word: "happens", start: 39.64, end: 40.39, line_index: 1 },
+    ];
+
+    const result = attachWordTimestamps(lines, words);
+
+    expect(result[0].words?.map((word) => word.word)).toEqual(["It's", "okay"]);
+    expect(result[1].words?.map((word) => word.word)).toEqual([
+      "Cause",
+      "everything",
+      "happens",
+    ]);
+  });
 });

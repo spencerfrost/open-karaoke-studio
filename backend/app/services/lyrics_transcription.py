@@ -14,7 +14,8 @@ from app.services.lyrics_alignment import (
     _is_cuda_device,
     _resolve_alignment_device,
 )
-from app.services.lyrics_line_split import format_lrc_timestamp, split_words_into_lines
+from app.services.lyrics_line_fixes import format_lrc_timestamp
+from app.services.lyrics_line_split import split_words_into_lines
 from app.services.lyrics_timing import log_lyrics_event
 
 logger = logging.getLogger(__name__)

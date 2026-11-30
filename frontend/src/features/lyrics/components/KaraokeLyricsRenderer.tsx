@@ -24,7 +24,12 @@ import {
   type LineRenderMode,
 } from "./activeLineTiming";
 import { FixLineButton, LineFixEditor } from "./LineFix";
-import { isSameLine, useLineFixStore } from "@/stores/useLineFixStore";
+import {
+  editorRole,
+  fixBlockAround,
+  useLineFixStore,
+  type FixableBlock,
+} from "@/stores/useLineFixStore";
 
 type ParsedLine = ParsedLrcData["lines"][number];
 type InstrumentalInterval = NonNullable<
@@ -394,6 +399,8 @@ interface LyricLineProps {
   inactiveFontClass: string;
   onSeek?: (timeSeconds: number) => void;
   lineRefs: React.RefObject<(HTMLDivElement | null)[]>;
+  /** The lines the editor opens on for this line (null for a break). */
+  fixBlock: FixableBlock | null;
 }
 
 /**
@@ -412,18 +419,24 @@ const LyricLine = React.memo(function LyricLine({
   inactiveFontClass,
   onSeek,
   lineRefs,
+  fixBlock,
 }: LyricLineProps) {
   const setRef = (el: HTMLDivElement | null) => {
     lineRefs.current[index] = el;
   };
   // Only the stage turns fixing on (useLineFixStore.enable).
   const fixable = useLineFixStore((s) => s.songId !== null);
-  const isEditing = useLineFixStore((s) =>
-    isSameLine(s.editing, { timestamp: line.timestamp, content: line.content }),
+  const role = useLineFixStore((s) =>
+    editorRole(s.editing, { timestamp: line.timestamp, content: line.content }),
   );
 
   if (line.isBlank) {
     return <div ref={setRef} className="py-2 px-4 text-center min-h-[1em]" />;
+  }
+
+  // A neighbour of the line being fixed is in the editor's text box.
+  if (role === "hidden") {
+    return <div ref={setRef} />;
   }
 
   const isClickable = !!onSeek;
@@ -455,10 +468,8 @@ const LyricLine = React.memo(function LyricLine({
       aria-live={isActive ? "polite" : undefined}
     >
       <div className="flex flex-col items-center justify-center gap-2 w-full">
-        {isEditing ? (
-          <LineFixEditor
-            line={{ timestamp: line.timestamp, content: line.content }}
-          />
+        {role === "editor" && fixBlock ? (
+          <LineFixEditor block={fixBlock} />
         ) : (
           <div className="text-center">
             <LyricContent
@@ -474,10 +485,8 @@ const LyricLine = React.memo(function LyricLine({
           </div>
         )}
       </div>
-      {fixable && !isEditing && (
-        <FixLineButton
-          line={{ timestamp: line.timestamp, content: line.content }}
-        />
+      {fixable && role === null && fixBlock && (
+        <FixLineButton block={fixBlock} />
       )}
     </div>
   );
@@ -581,17 +590,21 @@ const KaraokeLyricsRenderer: React.FC<KaraokeLyricsRendererProps> = ({
   // The line being fixed stays where it is while the song moves on.
   const isFixingLine = useLineFixStore((s) => s.editing !== null);
 
+  // The lines the editor opens on for each line: it and its sung neighbours.
+  const fixBlocks = useMemo(
+    () =>
+      parsedData.lines.map((_, index) =>
+        fixBlockAround(parsedData.lines, index),
+      ),
+    [parsedData.lines],
+  );
+
   // The keyboard's "fix the current line" needs to know which line that is.
   useLayoutEffect(() => {
     const store = useLineFixStore.getState();
     if (store.songId === null) return;
-    const line = parsedData.lines[currentLineIndex];
-    store.setActiveLine(
-      line && !line.isBlank
-        ? { timestamp: line.timestamp, content: line.content }
-        : null,
-    );
-  }, [parsedData.lines, currentLineIndex]);
+    store.setActiveBlock(fixBlocks[currentLineIndex] ?? null);
+  }, [fixBlocks, currentLineIndex]);
 
   /** Centre the active line, unless the user has the view. True if it did. */
   const scrollActiveLine = useCallback(
@@ -918,6 +931,7 @@ const KaraokeLyricsRenderer: React.FC<KaraokeLyricsRendererProps> = ({
           inactiveFontClass={fontSizes.inactive}
           onSeek={onSeek}
           lineRefs={lineRefs}
+          fixBlock={fixBlocks[index]}
         />,
       );
 

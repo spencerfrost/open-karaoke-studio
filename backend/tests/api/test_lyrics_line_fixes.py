@@ -1,4 +1,4 @@
-"""Tests for /api/lyrics line fixes: a host corrects one line on the stage."""
+"""Tests for /api/lyrics line fixes: a host corrects lines on the stage."""
 
 import json
 from contextlib import contextmanager
@@ -15,6 +15,7 @@ LRC = "\n".join(
     ]
 )
 PLAIN = "Is this the real life\nIs this just fantasty\nCaught in a landslide"
+LRC_TEXT = PLAIN
 WORDS = {
     "words": [
         {"word": "Is", "start": 10.0, "end": 10.3, "score": 0.9, "line_index": 0},
@@ -95,8 +96,8 @@ def test_a_fix_replaces_the_line_and_times_only_that_line(client):
 
     assert resp.status_code == 200
     body = resp.json()
-    assert body["lineIndex"] == 1
-    assert body["text"] == "Is this just fantasy"
+    assert body["firstLine"] == 1
+    assert body["lines"] == ["Is this just fantasy"]
     fix = body["fix"]
     assert fix["oldText"] == "Is this just fantasty"
     assert fix["newText"] == "Is this just fantasy"
@@ -122,14 +123,20 @@ def test_a_fix_replaces_the_line_and_times_only_that_line(client):
     ]
 
     send.assert_called_once()
-    assert send.call_args.args[0] == "align_lyrics_line"
+    assert send.call_args.args[0] == "align_lyrics_words"
+    # Only the changed word is timed again.
     assert send.call_args.kwargs["args"] == [
         song_id,
         1,
-        "Is this just fantasy",
+        ["Is this just fantasy"],
+        [[3, 1]],
+        [],
         WORDS["aligned_at"],
     ]
-    assert send.call_args.kwargs["kwargs"] == {"fix_id": fix["id"]}
+    assert send.call_args.kwargs["kwargs"] == {
+        "fix_id": fix["id"],
+        "fix_text": "Is this just fantasy",
+    }
     assert send.call_args.kwargs["queue"] == "lyrics"
 
 
@@ -228,11 +235,19 @@ def test_text_that_isnt_a_fix_is_refused(client):
     with _vocals():
         same = _fix(client, song_id, new="Is this just fantasty")
         empty = _fix(client, song_id, new="   ")
-        two_lines = _fix(client, song_id, new="one\ntwo")
+        four_lines = _fix(
+            client,
+            song_id,
+            line_start=10.0,
+            old=LRC_TEXT + "\nmore",
+            new="x",
+        )
+        seven_lines = _fix(client, song_id, new="\n".join("abcdefg"))
 
     assert same.status_code == 422
     assert empty.status_code == 422
-    assert two_lines.status_code == 422
+    assert four_lines.status_code == 422
+    assert seven_lines.status_code == 422
 
 
 def test_fixing_a_fixed_line_again_keeps_one_fix_with_its_first_text(client):
@@ -278,7 +293,7 @@ def test_undo_puts_the_first_text_back_and_times_the_line(client):
     song = _stored(song_id)
     assert "[00:14.00]Is this just fantasty" in song.synced_lyrics.splitlines()
     assert song.plain_lyrics.splitlines()[1] == "Is this just fantasty"
-    assert send.call_args.kwargs["args"][:3] == [song_id, 1, "Is this just fantasty"]
+    assert send.call_args.kwargs["args"][:3] == [song_id, 1, ["Is this just fantasty"]]
     assert client.get(f"/api/lyrics/songs/{song_id}/line-fixes").json() == []
     assert client.delete(f"/api/lyrics/line-fixes/{fix['id']}").status_code == 404
 
@@ -326,3 +341,115 @@ def test_line_fixes_on_a_missing_song_are_404(client):
     assert client.get("/api/lyrics/songs/nope/line-fixes").status_code == 404
     with _vocals():
         assert _fix(client, "nope", new="x").status_code == 404
+
+
+def _lines(song: DbSong) -> list[str]:
+    return song.synced_lyrics.splitlines()
+
+
+def _line_indexes(song: DbSong) -> list[int]:
+    return [w["line_index"] for w in json.loads(song.word_synced_lyrics)["words"]]
+
+
+def test_splitting_a_line_keeps_every_words_time(client):
+    song_id = _song(client)
+
+    with _vocals() as send:
+        resp = _fix(
+            client,
+            song_id,
+            line_start=18.0,
+            old="Caught in a landslide",
+            new="Caught in\na landslide",
+        )
+
+    body = resp.json()
+    assert body["lines"] == ["Caught in", "a landslide"]
+    fix = body["fix"]
+    assert fix["oldText"] == "Caught in a landslide"
+    assert fix["newText"] == "Caught in\na landslide"
+    # Every word was sung where it is: nothing to time again.
+    assert fix["alignStatus"] == "aligned"
+    send.assert_not_called()
+
+    song = _stored(song_id)
+    assert _lines(song)[2:] == ["[00:18.00]Caught in", "[00:18.50]a landslide"]
+    assert song.plain_lyrics.splitlines()[2:] == ["Caught in", "a landslide"]
+    assert _line_indexes(song) == [0] * 5 + [1] * 4 + [2] * 2 + [3] * 2
+
+
+def test_moving_a_word_to_the_line_before_starts_the_next_line_later(client):
+    song_id = _song(client)
+
+    # The editor sends the line with its neighbours; the unchanged last line
+    # is left out of the fix.
+    with _vocals() as send:
+        resp = _fix(
+            client,
+            song_id,
+            line_start=10.0,
+            old=LRC_TEXT,
+            new=(
+                "Is this the real life, is\n"
+                "this just fantasty\n"
+                "Caught in a landslide"
+            ),
+        )
+
+    fix = resp.json()["fix"]
+    assert fix["oldText"] == "Is this the real life\nIs this just fantasty"
+    assert fix["newText"] == "Is this the real life, is\nthis just fantasty"
+    send.assert_not_called()
+    song = _stored(song_id)
+    assert _lines(song) == [
+        "[00:10.00]Is this the real life, is",
+        "[00:14.20]this just fantasty",
+        "[00:18.00]Caught in a landslide",
+    ]
+    words = json.loads(song.word_synced_lyrics)["words"]
+    moved = words[5]
+    assert (moved["word"], moved["start"], moved["line_index"]) == ("is", 14.0, 0)
+
+
+def test_a_fix_touching_a_fixed_line_merges_into_one_fix(client):
+    song_id = _song(client)
+
+    with _vocals():
+        first = _fix(client, song_id, new="Is this just fantasy").json()["fix"]
+        merged = _fix(
+            client,
+            song_id,
+            old="Is this just fantasy\nCaught in a landslide",
+            new="Is this just fantasy, caught\nin a landslide",
+        ).json()["fix"]
+
+    assert merged["id"] == first["id"]
+    assert merged["oldText"] == "Is this just fantasty\nCaught in a landslide"
+    assert merged["newText"] == "Is this just fantasy, caught\nin a landslide"
+    assert len(client.get(f"/api/lyrics/songs/{song_id}/line-fixes").json()) == 1
+
+    with _vocals():
+        client.delete(f"/api/lyrics/line-fixes/{merged['id']}")
+    assert _lines(_stored(song_id)) == LRC.splitlines()
+
+
+def test_undoing_a_split_puts_the_line_back_whole(client):
+    song_id = _song(client)
+    with _vocals():
+        fix = _fix(
+            client,
+            song_id,
+            line_start=18.0,
+            old="Caught in a landslide",
+            new="Caught in\na landslide",
+        ).json()["fix"]
+
+    with _vocals() as send:
+        resp = client.delete(f"/api/lyrics/line-fixes/{fix['id']}")
+
+    assert resp.json()["restored"] is True
+    send.assert_not_called()
+    song = _stored(song_id)
+    assert _lines(song) == LRC.splitlines()
+    assert song.plain_lyrics == PLAIN
+    assert _line_indexes(song) == [0] * 5 + [1] * 4 + [2] * 4

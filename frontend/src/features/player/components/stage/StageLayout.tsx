@@ -93,8 +93,8 @@ const StageLayout: React.FC<StageLayoutProps> = ({
   // its words are timed.
   useLyricsLineFixes(songId, { enabled: isHost });
   const fixCurrentLine = useCallback(() => {
-    const { activeLine, startEditing } = useLineFixStore.getState();
-    if (activeLine) startEditing(activeLine);
+    const { activeBlock, startEditing } = useLineFixStore.getState();
+    if (activeBlock) startEditing(activeBlock);
   }, []);
 
   useStageKeyboard({

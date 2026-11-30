@@ -4,26 +4,28 @@ import { useQueryClient } from "@tanstack/react-query";
 import { apiSend, useApiMutation, useApiQuery } from "@/hooks/api/useApi";
 
 /**
- * How timing the fixed line's words went: "pending" while it runs (the new
- * words sit on the line's old timing meanwhile), "aligned" straight away when
- * only case or punctuation changed, "no_timing" when the song has no word
- * timing to patch (or no vocals to listen to).
+ * How timing the fix's new words went: "pending" while it runs (they sit on
+ * the time of the words they replaced meanwhile), "aligned" straight away
+ * when every word was already sung there (a split, a join, a word moved to
+ * the next line, or only case or punctuation changed), "no_timing" when the
+ * song has no word timing to patch (or no vocals to listen to).
  */
 export type LineFixAlignStatus = "pending" | "aligned" | "failed" | "no_timing";
 
 export interface LyricsLineFix {
   id: number;
   songId: string;
-  /** The line before anyone fixed it. */
+  /** The lines before anyone fixed them, "\n"-joined. */
   oldText: string;
+  /** The lines as fixed, "\n"-joined: may be more or fewer. */
   newText: string;
-  /** The line's LRC time when it was last fixed, in seconds. */
+  /** The first line's LRC time when it was last fixed, in seconds. */
   lineStart: number | null;
   fixedBy: string | null;
   createdAt: string | null;
   updatedAt: string | null;
   alignStatus: LineFixAlignStatus;
-  /** False when the lyrics no longer show the fix: its line is gone or was changed. */
+  /** False when the lyrics no longer show the fix: its lines are gone or were changed. */
   shown: boolean;
 }
 
@@ -33,24 +35,27 @@ export interface LostLyricsLineFix extends LyricsLineFix {
 }
 
 interface SaveLineFixResponse {
-  /** null when the line was typed back to its first text and the fix removed. */
+  /** null when the lines were typed back to their first text and the fix removed. */
   fix: LyricsLineFix | null;
-  lineIndex: number;
-  text: string;
+  /** The changed lines as they read now, from this LRC line on. */
+  firstLine: number;
+  lines: string[];
 }
 
 export interface SaveLineFixVariables {
   songId: string;
-  /** The line as the screen shows it. */
+  /** The first line's time as the screen shows it, in seconds. */
   lineStart: number;
+  /** Up to three lines in a row as shown, "\n"-joined. */
   oldText: string;
+  /** What they read now, "\n"-joined. */
   newText: string;
 }
 
 const fixesKey = (songId: string) => ["lyrics", songId, "line-fixes"] as const;
 const LOST_KEY = ["lyrics", "line-fixes", "lost"] as const;
 
-// A line's words are timed in a few seconds; stop asking after this long.
+// A fix's words are timed in a few seconds; stop asking after this long.
 const PENDING_POLL_MS = 2_000;
 const PENDING_POLL_LIMIT_MS = 3 * 60_000;
 
@@ -113,7 +118,7 @@ export function useLyricsLineFixes(
   return query;
 }
 
-/** Fix one line, as the screen shows it. */
+/** Fix lines in a row, as the screen shows them. */
 export function useSaveLineFix() {
   const queryClient = useQueryClient();
   return useApiMutation<SaveLineFixResponse, SaveLineFixVariables>(
@@ -136,7 +141,7 @@ export function useSaveLineFix() {
   );
 }
 
-/** Remove a fix, putting the line's first text back while it still shows. */
+/** Remove a fix, putting the lines' first text back while it still shows. */
 export function useUndoLineFix() {
   const queryClient = useQueryClient();
   return useApiMutation<

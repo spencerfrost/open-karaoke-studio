@@ -1,6 +1,6 @@
 """Work on single lyrics lines, leaving the rest of the song alone.
 
-Time the words of one fixed line (align_lyrics_line), and cut stored lines
+Time the new words of a line fix (align_lyrics_words), and cut stored lines
 too long to be one line (split_stored_long_lines, the "Long lyric lines" job).
 """
 
@@ -33,10 +33,12 @@ def _set_fix_status(fix_id: Optional[int], status: str) -> None:
         session.commit()
 
 
-def _settle_superseded_fix(fix_id: Optional[int], song_id: str, text: str) -> None:
+def _settle_superseded_fix(
+    fix_id: Optional[int], song_id: str, text: Optional[str]
+) -> None:
     """Give a fix whose timing run was superseded its status, so it isn't left "pending".
 
-    A newer edit of the same line (the fix reads something else now) queued
+    A newer edit of the same lines (the fix reads something else now) queued
     its own run, which settles it. Otherwise the song's lyrics or word timing
     were replaced under the fix, and whatever replaced them timed the line
     with the rest of the song: "aligned" when the lyrics show the fix and the
@@ -65,49 +67,70 @@ def _settle_superseded_fix(fix_id: Optional[int], song_id: str, text: str) -> No
         session.commit()
 
 
-def _line_to_time(
-    song, line_index: int, text: str, timing_aligned_at: Optional[str]
+def _block_to_time(
+    song, first_line: int, lines: list[str], timing_aligned_at: Optional[str]
 ) -> Optional[dict[str, Any]]:
     """The song's word timing, while it's still the one the edit patched and
-    the line still reads `text`. None when there's nothing for this run to do:
-    the line was edited again, or the lyrics or the word timing were replaced.
+    the block still reads `lines` with a word for each of their words. None
+    when there's nothing for this run to do: the lines were edited again, or
+    the lyrics or the word timing were replaced.
     """
-    from app.services.lyrics_analysis import parse_lrc_lines
-    from app.services.lyrics_line_fixes import read_word_payload
+    from app.services.lyrics_line_fixes import (
+        Block,
+        block_words,
+        read_word_payload,
+        synced_line_texts,
+    )
 
     if song is None:
         return None
     synced = cast(Optional[str], song.synced_lyrics)
     if not synced:
         return None
-    lines = parse_lrc_lines(synced)
-    if line_index >= len(lines) or lines[line_index]["text"] != text:
+    texts = synced_line_texts(synced)
+    if texts[first_line : first_line + len(lines)] != lines:
         return None
     payload = read_word_payload(cast(Optional[str], song.word_synced_lyrics))
     if payload is None or payload.get("aligned_at") != timing_aligned_at:
         return None
+    token_count = sum(len(line.split()) for line in lines)
+    if len(block_words(payload, Block(first_line, len(lines)))) != token_count:
+        return None
     return payload
 
 
-def _align_line(
-    song_id: str, line_index: int, text: str, timing_aligned_at: Optional[str]
+def _align_words(
+    song_id: str,
+    first_line: int,
+    lines: list[str],
+    spans: list[list[int]],
+    follow_lines: list[int],
+    timing_aligned_at: Optional[str],
 ) -> str:
     """Returns "aligned", "failed", "no_timing" or "superseded"."""
     from app.db.database import get_db_session
     from app.repositories.song_repository import SongRepository
     from app.services.file_service import FileService
+    from app.services.lrc_offset_layer import lrc_md5
     from app.services.lyrics_alignment import LineChunk, align_line_chunks
-    from app.services.lyrics_analysis import parse_lrc_lines
     from app.services.lyrics_language import supports_word_alignment
-    from app.services.lyrics_line_fixes import line_window, replace_line_words
+    from app.services.lyrics_line_fixes import (
+        Block,
+        block_word_positions,
+        keep_lines_in_order,
+        replace_block,
+        replace_block_words,
+        span_window,
+        synced_line_starts,
+    )
 
+    block = Block(first_line, len(lines))
     with get_db_session() as session:
         song = SongRepository(session).fetch(song_id)
-        payload = _line_to_time(song, line_index, text, timing_aligned_at)
+        payload = _block_to_time(song, first_line, lines, timing_aligned_at)
         if payload is None:
             return "superseded"
         assert song is not None
-        lrc_lines = parse_lrc_lines(cast(str, song.synced_lyrics))
         language = str(
             cast(Optional[str], song.language) or payload.get("language") or "en"
         )
@@ -117,36 +140,78 @@ def _align_line(
     if not vocals_path.exists() or not supports_word_alignment(language):
         return "no_timing"
 
-    start, end = line_window(lrc_lines, payload["words"], line_index, duration)
-    log_lyrics_event(
-        song_id,
-        "lyrics_line_align_started",
-        line_index=line_index,
-        window_start=round(start, 3),
-        window_end=round(end, 3),
-    )
-    result = align_line_chunks(
-        [text],
-        [LineChunk(first_line=0, last_line=0, start=start, end=end)],
-        vocals_path,
-        language=language,
-    )
-    if result is None or len(result["words"]) != len(text.split()):
-        log_lyrics_event(song_id, "lyrics_line_align_failed", line_index=line_index)
+    words = payload["words"]
+    positions = block_word_positions(payload, block)
+    texts: list[str] = []
+    chunks: list[LineChunk] = []
+    for number, (first, count) in enumerate(spans):
+        span_positions = positions[first : first + count]
+        start, end = span_window(words, span_positions[0], span_positions[-1], duration)
+        texts.append(" ".join(str(words[p]["word"]) for p in span_positions))
+        chunks.append(
+            LineChunk(first_line=number, last_line=number, start=start, end=end)
+        )
+        log_lyrics_event(
+            song_id,
+            "lyrics_line_align_started",
+            line_index=int(words[span_positions[0]]["line_index"]),
+            word_count=count,
+            window_start=start,
+            window_end=end,
+        )
+    expected = sum(count for _, count in spans)
+    result = align_line_chunks(texts, chunks, vocals_path, language=language)
+    if result is None or len(result["words"]) != expected:
+        log_lyrics_event(song_id, "lyrics_line_align_failed", line_index=first_line)
         return "failed"
 
     with get_db_session() as session:
         song = SongRepository(session).fetch(song_id)
-        # Read again: the line may have been edited, or a whole-song run may
+        # Read again: the lines may have been edited, or a whole-song run may
         # have stored new timing, while this one listened. Other lines fixed
         # meanwhile are in `current` and stay as they are.
-        current = _line_to_time(song, line_index, text, timing_aligned_at)
+        current = _block_to_time(song, first_line, lines, timing_aligned_at)
         if current is None:
             return "superseded"
         assert song is not None
-        new_words = cast(list[dict[str, Any]], result["words"])
+        current_words = current["words"]
+        current_positions = block_word_positions(current, block)
+        new_block_words = [dict(current_words[p]) for p in current_positions]
+        aligned = iter(cast(list[dict[str, Any]], result["words"]))
+        for first, count in spans:
+            for offset in range(first, first + count):
+                heard = next(aligned)
+                new_block_words[offset].update(
+                    start=heard["start"], end=heard["end"], score=heard["score"]
+                )
+
+        # Lines that start when their first word does move with it.
+        synced = cast(str, song.synced_lyrics)
+        starts = synced_line_starts(synced)
+        line_starts = starts[block.start : block.end]
+        first_words: dict[int, float] = {}
+        for word in new_block_words:
+            first_words.setdefault(int(word["line_index"]) - first_line, word["start"])
+        for line in follow_lines:
+            if line in first_words:
+                line_starts[line] = float(first_words[line])
+        low = starts[block.start - 1] + 0.01 if block.start > 0 else 0.0
+        high = starts[block.end] - 0.01 if block.end < len(starts) else float("inf")
+        new_synced = replace_block(
+            synced,
+            block,
+            lines,
+            "synced",
+            keep_lines_in_order(line_starts, (low, high)),
+        )
+        if new_synced != synced:
+            # Same words, lines a little earlier or later: an offset sweep of
+            # the text holds for it, so it isn't swept again.
+            if cast(Optional[str], song.lrc_offset_lrc_md5) == lrc_md5(synced):
+                song.lrc_offset_lrc_md5 = lrc_md5(new_synced)  # type: ignore[assignment]
+            song.synced_lyrics = new_synced  # type: ignore[assignment]
         song.word_synced_lyrics = json.dumps(  # type: ignore[assignment]
-            replace_line_words(current, line_index, new_words)
+            replace_block_words(current, block, block.length, new_block_words)
         )
         session.commit()
 
@@ -154,7 +219,7 @@ def _align_line(
     log_lyrics_event(
         song_id,
         "lyrics_line_align_finished",
-        line_index=line_index,
+        line_index=first_line,
         word_count=len(scores),
         mean_score=round(sum(scores) / len(scores), 3) if scores else None,
     )
@@ -162,34 +227,45 @@ def _align_line(
 
 
 @celery.task(
-    bind=True, name="align_lyrics_line", max_retries=len(TRANSIENT_RETRY_DELAYS)
+    bind=True, name="align_lyrics_words", max_retries=len(TRANSIENT_RETRY_DELAYS)
 )
-def align_lyrics_line(
+def align_lyrics_words(
     self,
     song_id: str,
-    line_index: int,
-    text: str,
+    first_line: int,
+    lines: list[str],
+    spans: list[list[int]],
+    follow_lines: list[int],
     timing_aligned_at: Optional[str] = None,
     fix_id: Optional[int] = None,
+    fix_text: Optional[str] = None,
 ) -> dict:
-    """Force-align line `line_index` (reading `text`) inside its own window and patch its words in.
+    """Force-align the runs of new words in a fixed block and patch them in.
 
-    Runs while the line still reads `text` and the song's word timing is
+    The block is LRC lines `first_line` on, reading `lines`; `spans` are runs
+    of its words as (first, count). Each run is aligned in its own window
+    (`span_window`), and every other word keeps its time. Lines in
+    `follow_lines` then start when their first word does.
+
+    Runs while the block still reads `lines` and the song's word timing is
     still the one the edit patched (`timing_aligned_at`); fixes to other
-    lines and offset shifts don't stop it. A line edited again has its own
+    lines and offset shifts don't stop it. Lines edited again have their own
     run, and replaced lyrics or word timing were timed as a whole song. The
     fix always leaves "pending". A full GPU waits and tries again, like a
-    whole-song alignment.
+    whole-song alignment. `fix_text` is the fix's new text when this run
+    was queued, to tell whether a newer edit took the fix over.
     """
     try:
         with track_gpu_memory("lyrics", song_id):
-            status = _align_line(song_id, line_index, text, timing_aligned_at)
+            status = _align_words(
+                song_id, first_line, lines, spans, follow_lines, timing_aligned_at
+            )
     except Exception as exc:
         if not is_cuda_out_of_memory(exc):
             logger.error(
-                "align_lyrics_line failed for song %s line %s",
+                "align_lyrics_words failed for song %s line %s",
                 song_id,
-                line_index,
+                first_line,
                 exc_info=True,
             )
             _set_fix_status(fix_id, "failed")
@@ -206,11 +282,13 @@ def align_lyrics_line(
         raise self.retry(countdown=delay, exc=exc)
 
     if status == "superseded":
-        _settle_superseded_fix(fix_id, song_id, text)
+        _settle_superseded_fix(fix_id, song_id, fix_text)
     else:
         _set_fix_status(fix_id, status)
-    logger.info("align_lyrics_line: song %s line %s -> %s", song_id, line_index, status)
-    return {"status": status, "song_id": song_id, "line_index": line_index}
+    logger.info(
+        "align_lyrics_words: song %s lines from %s -> %s", song_id, first_line, status
+    )
+    return {"status": status, "song_id": song_id, "first_line": first_line}
 
 
 def split_stored_long_lines(song_id: str) -> str:

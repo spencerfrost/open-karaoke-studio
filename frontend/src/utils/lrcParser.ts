@@ -192,7 +192,11 @@ export function attachWordTimestamps(
       continue;
     }
 
-    const lineIdx = pickLineIdxForGroup(group[0].start, mappedLineIdx);
+    // Judge a group by its second word when it has one: forced alignment
+    // often stretches a line's first word back over the silence before it,
+    // and that one word must not pull the whole line onto the previous one.
+    const groupStartSec = (group[1] ?? group[0]).start;
+    const lineIdx = pickLineIdxForGroup(groupStartSec, mappedLineIdx);
     if (lineIdx === -1) continue;
 
     const bucket = byLineIdx.get(lineIdx) ?? [];

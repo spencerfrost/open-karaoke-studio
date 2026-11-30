@@ -43,8 +43,10 @@ const LineFixRow: React.FC<{ fix: LyricsLineFix }> = ({ fix }) => {
   return (
     <li className="flex items-start justify-between gap-3 py-2">
       <div className="min-w-0 space-y-0.5 text-sm">
-        <p className="text-muted-foreground line-through">{fix.oldText}</p>
-        <p className="font-medium">{fix.newText}</p>
+        <p className="whitespace-pre-line text-muted-foreground line-through">
+          {fix.oldText}
+        </p>
+        <p className="whitespace-pre-line font-medium">{fix.newText}</p>
         <p className="text-xs text-muted-foreground">
           {fix.fixedBy ?? "Someone"}, {describeWhen(fix.updatedAt)}
           {timing && ` · ${timing}`}

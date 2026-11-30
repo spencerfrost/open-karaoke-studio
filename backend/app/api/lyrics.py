@@ -682,7 +682,9 @@ LINE_FIX_RATE_LIMIT = "30/minute"
 
 
 class LineFixRequest(BaseModel):
-    # The line as the screen shows it: its LRC time in seconds and its text.
+    # The lines as the screen shows them: the first one's LRC time in seconds,
+    # and up to three lines in a row, "\n"-joined. new_text is what they
+    # read now, and may be more or fewer lines.
     line_start: float = Field(ge=0)
     old_text: str = Field(max_length=2000)
     new_text: str = Field(max_length=2000)
@@ -742,13 +744,14 @@ def save_song_line_fix(
     current_user: User = Depends(require_host),
 ):
     """
-    Fix one line of a song's lyrics, as the screen shows it.
+    Fix up to three lines in a row of a song's lyrics, as the screen shows them.
 
-    The new text replaces that line only, straight away, and is kept over
-    every later lyrics job. The line's words are timed again on their own
-    inside its window, and keep the line's old timing until then; the rest of
-    the song keeps its timing. Typing the line's first text back removes its
-    fix (`fix` is then null).
+    The lines may be split, joined or have words moved between them. The new
+    lines replace those lines only, straight away, and are kept over every
+    later lyrics job. Words still there keep their own timing; new words take
+    the time of the words they replaced and are timed again on their own.
+    The rest of the song keeps its timing. Typing the lines' first text back
+    removes their fix (`fix` is then null).
     """
     song = _fix_song_or_404(song_id, db)
     try:
@@ -768,15 +771,15 @@ def save_song_line_fix(
             status_code=409 if e.reason == "stale" else 422, detail=e.message
         )
 
-    task_id = queue_line_timing(edit, fix_id=fix.id if fix else None)
+    task_id = queue_line_timing(edit, fix=fix)
     if fix is not None and task_id is None and fix.align_status == "pending":
         LyricsLineFixRepository(db).set_align_status(fix.id, "no_timing")
         db.commit()
         db.refresh(fix)
     return {
         "fix": _line_fixes_to_dicts([fix], song)[0] if fix is not None else None,
-        "lineIndex": edit.line_index,
-        "text": edit.text,
+        "firstLine": edit.first_line,
+        "lines": edit.lines,
     }
 
 
@@ -787,8 +790,8 @@ def undo_song_line_fix(
     current_user: User = Depends(require_host),
 ):
     """
-    Remove a line fix. While the lyrics still show it, the line's first text
-    goes back and its words are timed again; otherwise only the fix goes.
+    Remove a line fix. While the lyrics still show it, the lines' first text
+    goes back and its changed words are timed again; otherwise only the fix goes.
     """
     fix = LyricsLineFixRepository(db).get(fix_id)
     if fix is None:
@@ -796,7 +799,7 @@ def undo_song_line_fix(
     song = fix.song
     edit = undo_line_fix(db, fix)
     if edit is not None and song is not None:
-        queue_line_timing(edit, fix_id=None)
+        queue_line_timing(edit)
     return {"restored": edit is not None, "songId": song.id if song else None}
 
 

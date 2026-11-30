@@ -243,10 +243,10 @@ and `StageAmbientBar` (a waveform and a thin progress line) appears along the bo
   [sessions-realtime.md](sessions-realtime.md)). It folds away with the label when the rails
   collapse, and only shows with a fine pointer (`pointer-fine:`), so never on the TV.
 
-### Fixing a line
+### Fixing lines
 
-A host can fix a wrong line on the TV while it plays (the lyrics side is in
-[lyrics-system.md](lyrics-system.md#line-fixes-a-host-fixes-one-line-on-the-stage)).
+A host can fix wrong lines on the TV while they play (the lyrics side is in
+[lyrics-system.md](lyrics-system.md#line-fixes-a-host-fixes-lines-on-the-stage)).
 
 - `StageLayout` turns fixing on for its song when the account is a host
   ([`useLineFixStore`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/useLineFixStore.ts)
@@ -257,10 +257,14 @@ A host can fix a wrong line on the TV while it plays (the lyrics side is in
   It shows on plain `:hover`, not Tailwind's `group-hover`, which waits for `(hover: hover)`: the
   Shield reports no pointer even with the mic-stand mouse plugged in. While hidden it takes no
   clicks (`pointer-events-none`), so a tap on a line's right edge still seeks.
-- **E** opens the line being sung. The renderer keeps that line in the store as it changes.
-- The editor replaces the line in place; playback keeps going, and auto-scroll holds while it's
-  open so the line stays put. Enter saves, Cancel or Escape closes it. In fullscreen the browser
-  also leaves fullscreen on Escape.
+- **E** opens the line being sung. The renderer keeps that line and its neighbours in the store
+  as it changes.
+- The editor is a text box holding the line and the sung lines right before and after it, one
+  per row (`fixBlockAround`: a break line ends the block). It replaces the line in place and the
+  two neighbours are hidden while it's open, since they're in the box. Playback keeps going, and
+  auto-scroll holds while it's open so the lines stay put. Enter starts a new line (a split),
+  deleting a line break joins two lines, and words can be moved across the break. Ctrl+Enter
+  saves; Cancel or Escape closes it. In fullscreen the browser also leaves fullscreen on Escape.
 - New lyrics for the same song (a fixed line, a saved timing offset, replaced lyrics) never send
   the view back to the top
   ([KaraokeLyricsRenderer.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/components/KaraokeLyricsRenderer.tsx)).
