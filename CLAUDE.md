@@ -24,16 +24,16 @@ Optimized for 5–10 concurrent users, not enterprise.
 
 ## Development Environment (applies everywhere)
 
-- Backend: `http://0.0.0.0:5123` · Frontend: `http://localhost:5173`
+- Backend: `http://0.0.0.0:5123` · Frontend: `http://localhost:5193`
 - Services usually already run via tmux. **Do NOT start dev servers unless explicitly asked.**
 - **NEVER restart API/frontend via tmux** — they hot-reload automatically on file changes. (Celery does NOT hot-reload — see `.claude/rules/backend.md`.)
-- tmux session `open-karaoke`, window 0 (`services`): pane 0.0 = API, 0.1 = Frontend, 0.2 = Celery.
+- tmux session `open-karaoke-studio`, window 0 (`services`): pane 0.0 = API, 0.1 = Celery, 0.2 = Frontend.
 
 ```bash
 # Capture logs (console output for Celery is only visible here / in logs/celery.log)
-tmux capture-pane -t open-karaoke:0.0 -p | tail -20   # API server
-tmux capture-pane -t open-karaoke:0.1 -p | tail -20   # Frontend
-tmux capture-pane -t open-karaoke:0.2 -p | tail -20   # Celery worker
+tmux capture-pane -t open-karaoke-studio:0.0 -p | tail -20   # API server
+tmux capture-pane -t open-karaoke-studio:0.1 -p | tail -20   # Celery workers
+tmux capture-pane -t open-karaoke-studio:0.2 -p | tail -20   # Frontend
 
 # Setup: see README "Getting Started" (first admin comes from ADMIN_USERNAME/ADMIN_PASSWORD)
 ./scripts/dev-tmux.sh         # Start all services
