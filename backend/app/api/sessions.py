@@ -14,6 +14,7 @@ import uuid
 from datetime import timedelta, timezone
 from typing import List, Literal, Optional
 
+from anyio import from_thread
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field, computed_field
 from sqlalchemy.exc import IntegrityError
@@ -291,16 +292,26 @@ def deactivate_expired_sessions(db: Session) -> int:
     return updated
 
 
-async def _retire_session(request: Request, db: Session, session_id: str) -> None:
+def _retire_session(request: Request, db: Session, session_id: str) -> None:
     """End a session the way the host's End button does.
 
     Deactivates the row and its devices, tells every connected device the session is
     over, and cancels any pending grace-period termination so the session is not
     ended a second time when the host's now-closed socket times out.
+
+    Called from `def` routes, so from a worker thread: the sockets and the pending
+    task belong to the event loop, and `_close_session_on_loop` runs there.
     """
     deactivate_session(db, session_id)
-
     manager = getattr(request.app.state, "session_manager", None)
+    from_thread.run(_close_session_on_loop, manager, session_id)
+
+
+async def _close_session_on_loop(
+    manager: Optional[SessionConnectionManager], session_id: str
+) -> None:
+    """The event-loop half of `_retire_session` (a task can only be cancelled
+    from its own loop)."""
     if manager is not None:
         await manager.force_close_session_connections(
             session_id, reason="Session ended by host"
@@ -404,7 +415,7 @@ def get_my_session(
 
 
 @router.post("/my", response_model=SessionResponse, status_code=201)
-async def get_or_create_my_session(
+def get_or_create_my_session(
     request: Request,
     session_data: SessionCreateRequest = SessionCreateRequest(),
     user_agent: Optional[str] = Header(None),
@@ -462,7 +473,7 @@ async def get_or_create_my_session(
         )
 
     if existing and session_data.on_existing == "replace":
-        await _retire_session(request, db, existing.session_id)
+        _retire_session(request, db, existing.session_id)
         logger.info(
             "Host %s replaced session %s with a new one",
             current_user.username,
@@ -1090,7 +1101,7 @@ def leave_session(
 
 
 @router.delete("/{session_id}", response_model=SessionLeaveResponse)
-async def end_session(
+def end_session(
     session_id: str,
     request: Request,
     db: Session = Depends(get_db),
@@ -1115,7 +1126,7 @@ async def end_session(
             status_code=403, detail="Only the session's host can end it"
         )
 
-    await _retire_session(request, db, session_id)
+    _retire_session(request, db, session_id)
 
     logger.info("Host %s ended session %s", current_user.username, session_id)
 
@@ -1147,7 +1158,7 @@ def list_performers(
 @router.post(
     "/{session_id}/performers", response_model=PerformerResponse, status_code=201
 )
-async def add_performer(
+def add_performer(
     performer_data: PerformerCreateRequest,
     session_id: str = Depends(require_roster_access),
     db: Session = Depends(get_db),
@@ -1177,7 +1188,7 @@ async def add_performer(
     db.commit()
 
     if created:
-        await broadcast_roster_update(manager, session_id, performer.name)
+        from_thread.run(broadcast_roster_update, manager, session_id, performer.name)
 
     return PerformerResponse(
         id=performer.id,
@@ -1299,7 +1310,7 @@ def _require_rotation(session: KaraokeSession) -> None:
 
 
 @router.post("/{session_id}/turn/skip", response_model=PerformerResponse)
-async def skip_turn(
+def skip_turn(
     body: ExpectedTurnRequest,
     session_id: str = Depends(require_roster_access),
     db: Session = Depends(get_db),
@@ -1321,14 +1332,14 @@ async def skip_turn(
     turn_service.skip(db, session, turn)
     db.commit()
 
-    await broadcast_queue_update(manager, session_id)
+    from_thread.run(broadcast_queue_update, manager, session_id)
     return _performer_response(skipped)
 
 
 @router.post(
     "/{session_id}/turn/insert", response_model=PerformerResponse, status_code=201
 )
-async def insert_performer_at_turn(
+def insert_performer_at_turn(
     body: TurnInsertRequest,
     session_id: str = Depends(require_roster_access),
     db: Session = Depends(get_db),
@@ -1370,8 +1381,8 @@ async def insert_performer_at_turn(
     db.commit()
 
     if created:
-        await broadcast_roster_update(manager, session_id, performer.name)
-    await broadcast_queue_update(manager, session_id)
+        from_thread.run(broadcast_roster_update, manager, session_id, performer.name)
+    from_thread.run(broadcast_queue_update, manager, session_id)
     return _performer_response(performer)
 
 
@@ -1379,7 +1390,7 @@ async def insert_performer_at_turn(
     "/{session_id}/performers/{performer_id}/remove",
     response_model=RemovedPerformerResponse,
 )
-async def remove_performer(
+def remove_performer(
     performer_id: int,
     body: ExpectedTurnRequest,
     session_id: str = Depends(require_roster_access),
@@ -1403,8 +1414,8 @@ async def remove_performer(
 
     holder = compute_turn(db, session_id).performer
     # The roster lists active performers only, so pickers need to hear about it.
-    await broadcast_roster_update(manager, session_id, performer.name)
-    await broadcast_queue_update(manager, session_id)
+    from_thread.run(broadcast_roster_update, manager, session_id, performer.name)
+    from_thread.run(broadcast_queue_update, manager, session_id)
     return RemovedPerformerResponse(
         **_performer_response(performer).model_dump(),
         holder_id=holder.id if holder else None,
@@ -1415,7 +1426,7 @@ async def remove_performer(
     "/{session_id}/performers/{performer_id}/restore",
     response_model=PerformerResponse,
 )
-async def restore_performer(
+def restore_performer(
     performer_id: int,
     body: PerformerRestoreRequest,
     session_id: str = Depends(require_roster_access),
@@ -1437,8 +1448,8 @@ async def restore_performer(
     turn_service.restore(session, performer, point_back)
     db.commit()
 
-    await broadcast_roster_update(manager, session_id, performer.name)
-    await broadcast_queue_update(manager, session_id)
+    from_thread.run(broadcast_roster_update, manager, session_id, performer.name)
+    from_thread.run(broadcast_queue_update, manager, session_id)
     return _performer_response(performer)
 
 

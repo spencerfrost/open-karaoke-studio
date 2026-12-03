@@ -367,3 +367,27 @@ def test_performance_control_cannot_write_playback_state(test_setup):
         state = tv.receive_json()["state"]
         assert state["vocal_volume"] == 0.25
         assert state["is_playing"] is False
+
+
+def test_ending_a_session_closes_its_room_and_cancels_the_grace_timer(test_setup):
+    """DELETE /api/sessions/{id} runs in a worker thread; closing the sockets
+    and cancelling the host-disconnect timer happen back on the event loop."""
+    from app.ws.session_specific import session_termination_tasks
+
+    client, session_factory, _, _ = test_setup
+    session_id = f"session_{uuid.uuid4()}"
+    host_device_id = f"host_{uuid.uuid4()}"
+    session_factory(session_id, host_device_id, host_user_id=1)
+    pending = MagicMock()
+
+    with client.websocket_connect(f"/ws/session/{session_id}") as websocket:
+        _join(websocket, host_device_id)
+        session_termination_tasks[session_id] = pending
+        try:
+            response = client.delete(f"/api/sessions/{session_id}")
+            assert response.status_code == 200
+            assert websocket.receive_json()["type"] == "session_ended"
+        finally:
+            session_termination_tasks.pop(session_id, None)
+
+    pending.cancel.assert_called_once()

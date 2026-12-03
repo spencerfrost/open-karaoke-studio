@@ -461,6 +461,12 @@ and the `request_queue_update` reply send it as `queue_updated`. The broadcast b
 thread, off the event loop. If the build fails, nothing is sent, and every screen keeps the last
 good queue instead of going blank.
 
+The queue and session routes are plain `def`, so FastAPI runs them in its thread pool and their
+database work never blocks the loop. They reach the async broadcasts with
+`anyio.from_thread.run(broadcast_queue_update, manager, session_id)`. Ending a session does the same
+for its loop-side half (`_close_session_on_loop`): closing the room's sockets and cancelling the
+host-disconnect timer, an asyncio task that can only be cancelled from its own loop.
+
 ```mermaid
 sequenceDiagram
     participant P as Phone (QueueSingerDialog)

@@ -12,6 +12,7 @@ This module provides REST API endpoints for queue management:
 import logging
 from typing import List, Optional
 
+from anyio import from_thread
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -199,7 +200,7 @@ def get_queue(
 
 
 @router.post("", response_model=QueueItemResponse, status_code=201)
-async def add_to_queue(
+def add_to_queue(
     queue_data: QueueAddRequest,
     background_tasks: BackgroundTasks,
     session_code: str = Depends(require_queue_access),
@@ -274,9 +275,9 @@ async def add_to_queue(
     db.refresh(new_item)
 
     if performer_created:
-        await broadcast_roster_update(manager, session_code, performer.name)
+        from_thread.run(broadcast_roster_update, manager, session_code, performer.name)
 
-    await broadcast_queue_update(manager, session_code)
+    from_thread.run(broadcast_queue_update, manager, session_code)
 
     # Anything the library has learned to do since this song was processed
     # starts once the response is sent, so it's ready by the song's turn. A
@@ -297,7 +298,7 @@ async def add_to_queue(
 
 
 @router.delete("/{item_id}")
-async def remove_from_queue(
+def remove_from_queue(
     item_id: int,
     session_code: str = Depends(get_session_code),
     db: Session = Depends(get_db),
@@ -337,13 +338,13 @@ async def remove_from_queue(
     db.commit()
 
     # Broadcast queue update
-    await broadcast_queue_update(manager, session_code)
+    from_thread.run(broadcast_queue_update, manager, session_code)
 
     return {"success": True}
 
 
 @router.put("/reorder")
-async def reorder_queue(
+def reorder_queue(
     reorder_data: QueueReorderRequest,
     session_code: str = Depends(get_session_code),
     db: Session = Depends(get_db),
@@ -382,13 +383,13 @@ async def reorder_queue(
     db.commit()
 
     # Broadcast queue update
-    await broadcast_queue_update(manager, session_code)
+    from_thread.run(broadcast_queue_update, manager, session_code)
 
     return {"success": True}
 
 
 @router.post("/{item_id}/bump", response_model=QueueItemResponse)
-async def bump_queue_item(
+def bump_queue_item(
     item_id: int,
     session_code: str = Depends(get_session_code),
     db: Session = Depends(get_db),
@@ -429,13 +430,13 @@ async def bump_queue_item(
     db.commit()
     db.refresh(item)
 
-    await broadcast_queue_update(manager, session_code)
+    from_thread.run(broadcast_queue_update, manager, session_code)
 
     return queue_item_to_response(item)
 
 
 @router.post("/{item_id}/play", response_model=QueuePlayResponse)
-async def play_queue_item(
+def play_queue_item(
     item_id: int,
     session_code: str = Depends(get_session_code),
     db: Session = Depends(get_db),
@@ -501,7 +502,7 @@ async def play_queue_item(
     db.commit()
 
     # Broadcast queue update
-    await broadcast_queue_update(manager, session_code)
+    from_thread.run(broadcast_queue_update, manager, session_code)
 
     return QueuePlayResponse(
         **song_to_info(item.song).model_dump(), singer=item.singer_name
@@ -509,7 +510,7 @@ async def play_queue_item(
 
 
 @router.post("/skip")
-async def skip_current_song(
+def skip_current_song(
     session_code: str = Depends(get_session_code),
     db: Session = Depends(get_db),
     manager: SessionConnectionManager = Depends(get_session_manager),
@@ -539,6 +540,6 @@ async def skip_current_song(
     reindex_upcoming_positions(db, session_code, None)
     db.commit()
 
-    await broadcast_queue_update(manager, session_code)
+    from_thread.run(broadcast_queue_update, manager, session_code)
 
     return {"success": True}
