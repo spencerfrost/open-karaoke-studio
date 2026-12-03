@@ -211,6 +211,11 @@ flowchart TB
 
 Some things to know about it:
 
+- **They're plain `def`.** Each one reads the database, and FastAPI runs a `def` dependency in its
+  thread pool, off the event loop that serves every request and WebSocket. An `async def` here
+  would make every signed-in request block the loop for its query.
+  [test_no_db_on_event_loop.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/tests/api/test_no_db_on_event_loop.py)
+  fails on any `async def` route or dependency that depends on `get_db`.
 - **The DB decides roles, not the token.** The JWT carries `is_admin` and `is_host`, but
   `_resolve_user` reloads the `User` row on every request and the checks read the row. Revoking
   host on the Users page takes effect on the server immediately. The frontend's

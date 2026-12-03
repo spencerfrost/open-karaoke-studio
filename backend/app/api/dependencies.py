@@ -68,7 +68,7 @@ def _resolve_user(token: str, db: Session) -> User:
     return user
 
 
-async def get_current_user(
+def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ) -> User:
@@ -76,7 +76,7 @@ async def get_current_user(
     return _resolve_user(credentials.credentials, db)
 
 
-async def require_host(
+def require_host(
     current_user: User = Depends(get_current_user),
 ) -> User:
     """Require the current user to be a host or admin."""
@@ -88,7 +88,7 @@ async def require_host(
     return current_user
 
 
-async def require_admin(
+def require_admin(
     current_user: User = Depends(get_current_user),
 ) -> User:
     """Require the current user to be an admin."""
@@ -113,7 +113,7 @@ def _resolve_session_member(
     return device
 
 
-async def require_session_member(
+def require_session_member(
     x_session_id: str = Header(..., alias="X-Session-ID"),
     x_device_id: str = Header(..., alias="X-Device-ID"),
     db: Session = Depends(get_db),
@@ -135,7 +135,7 @@ class RequesterContext:
     session_id: Optional[str] = None
 
 
-async def require_host_or_session_member(
+def require_host_or_session_member(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(optional_security),
     x_session_id: Optional[str] = Header(None, alias="X-Session-ID"),
     x_device_id: Optional[str] = Header(None, alias="X-Device-ID"),
