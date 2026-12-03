@@ -1322,7 +1322,7 @@ def delete_song(
 
 
 @router.get("/{song_id}/thumbnail")
-def get_thumbnail(song_id: str, db: Session = Depends(get_db)):
+def get_thumbnail(song_id: str, db: Session = Depends(get_db, scope="function")):
     """
     Serve the thumbnail image for a song, auto-detecting format.
     """
@@ -1375,7 +1375,7 @@ def get_thumbnail(song_id: str, db: Session = Depends(get_db)):
 def download_song_track(
     song_id: str,
     track_type: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     """
     Download a specific audio track for a song.
@@ -1384,6 +1384,11 @@ def download_song_track(
     directly (they cannot send an Authorization header). Same precedent as
     GET /{song_id}/thumbnail. Safety comes from the track_type allowlist and
     the library-bounds check below.
+
+    `scope="function"`: the session closes when this returns, not after the
+    file is sent. A request-scoped one holds a pooled connection for the whole
+    transfer - minutes for a stem over a slow link - and a burst of downloads
+    drains the pool, so every other request waits out its 30 s timeout.
 
     - **track_type**: Type of track to download (vocals, instrumental, original)
     """

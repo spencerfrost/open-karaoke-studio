@@ -13,8 +13,12 @@ router = APIRouter(prefix="/api/albums", tags=["albums"])
 
 
 @router.get("/{album_id}/cover")
-def get_album_cover(album_id: int, db: Session = Depends(get_db)):
-    """Serve the cached album cover art."""
+def get_album_cover(album_id: int, db: Session = Depends(get_db, scope="function")):
+    """Serve the cached album cover art.
+
+    `scope="function"`: the session closes when this returns, not after the
+    file is sent (see `download_song_track`).
+    """
     album = db.query(DbAlbum).filter(DbAlbum.id == album_id).first()
 
     if not album:

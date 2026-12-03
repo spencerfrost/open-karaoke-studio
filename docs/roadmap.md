@@ -68,12 +68,6 @@ In no particular order.
   *(Plan: more colour roles)*
 - **Cyberpunk and Catppuccin themes.** Two more themes to pick in Settings, for fun.
   *(Plan: cyberpunk and Catppuccin themes)*
-- **Stop blocking the event loop.** The login checks every protected route runs, the queue and
-  session routes, the queue broadcast and the session WebSocket still make blocking database
-  calls on the API's one event loop: the same cause as the October prod freezes. Make every
-  route that uses the database plain `def`, send broadcasts from them through anyio, and keep
-  one queue payload builder instead of two. A test fails when an async route takes the
-  database. *(Plan: stop blocking the event loop)*
 - **Make the database match the models.** About 50 differences between the models and the real
   Postgres schema, left by the SQLite conversion: columns the code treats as required that
   the database doesn't require, three unused columns, time-zone types. The tests run on
@@ -124,6 +118,8 @@ Shipped on `develop`. Some still need a check on the TV, noted below.
 | **Fix this line** on the stage: a host fixes one line's words while the song plays; the line is re-aligned alone and no job overwrites it | `452d7668f` (2026-11-18) | Try it on the TV with the mic-stand mouse. Prod: the migration, a rebuild and a Celery restart |
 | Retro and vintage themes: today's look became vintage, a new near-black retro, cyberpunk the default | `414866811`, `965b26848` (2026-11-09, 2026-11-18) | Walk the stage and wheel at 960×540 on the TV, the player, performance controls, admin, and pages with real library data |
 | Cyberpunk and Catppuccin Mocha themes, pickable in Settings | `58b820192`, `492b6da6a` (2026-10-10) | Walk Catppuccin's pages in a browser; tune cyberpunk on real screens and the TV |
+| Nothing blocks the event loop: login checks, queue, session, song and artist routes are plain `def`; the session socket's database work runs in threads; one queue payload for REST and the WebSocket, and a failed build no longer blanks every screen; a test fails on an async route that takes the database. Covers, thumbnails and stems close their database session before the file goes out: 150 covers at once took 32 s with 500s, now under 1 s | `1eee31106`, `24738477a`, `48aef7269`, `20b5523d6`, `7ac184453`, and the commit adding this row (2026-12-03) | Deploy. On dev: a stage and two phones adding, skipping and reordering, and play, pause and seek on the stage |
+| A song whose audio won't load is asked for once, not ~180 times a second, and costs nobody their turn: the stage sends `song_failed` and the turn goes back to the singer; Try Again keeps the loudness correction | `2eaf090e5` (2026-12-03) | Deploy (migration). Try a song with missing stems at the rehearsal |
 
 ---
 

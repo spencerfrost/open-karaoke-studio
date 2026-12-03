@@ -216,6 +216,10 @@ Some things to know about it:
   would make every signed-in request block the loop for its query.
   [test_no_db_on_event_loop.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/tests/api/test_no_db_on_event_loop.py)
   fails on any `async def` route or dependency that depends on `get_db`.
+- **File routes close their session before sending.** `get_db` is request-scoped by default:
+  it closes after the response is sent. The album cover, song thumbnail and stem download
+  routes use `Depends(get_db, scope="function")`, which closes when the route returns, so a
+  download doesn't hold a pooled connection while the file goes out. The same test checks it.
 - **The DB decides roles, not the token.** The JWT carries `is_admin` and `is_host`, but
   `_resolve_user` reloads the `User` row on every request and the checks read the row. Revoking
   host on the Users page takes effect on the server immediately. The frontend's
