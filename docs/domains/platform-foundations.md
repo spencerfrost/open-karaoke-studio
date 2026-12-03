@@ -37,6 +37,7 @@ flowchart TB
 
     CapAcct --> Settings["/settings <b>Settings</b>"]
     CapHost --> Stage["/stage <b>Stage</b>"]
+    CapHost --> History["/history <b>History</b>"]
     CapPerf --> Controls["/controls <b>PerformanceControlsPage</b>"]
     CapAdmin --> Admin["/admin/* <b>AdminLayout</b><br/><i>overview · jobs · failed · users ·<br/>acoustid · metadata · duplicates · disk ·<br/>lyrics-reports · compare</i>"]
 
@@ -149,7 +150,7 @@ session, just not the right one for this route.
 What each kind of visitor can reach (this is the matrix in
 [guards.test.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/routes/guards.test.tsx)):
 
-| Visitor | `/` `/add` | `/settings` | `/stage` | `/controls` | `/admin` |
+| Visitor | `/` `/add` | `/settings` | `/stage` `/history` | `/controls` | `/admin` |
 |---|---|---|---|---|---|
 | Nobody (no account, no session) | → `/join` | → `/join` | → `/join` | → `/join` | → `/join` |
 | Guest phone (session only) | ✓ | → `/` | → `/` | ✓ | → `/` |
@@ -160,8 +161,8 @@ What each kind of visitor can reach (this is the matrix in
 
 ### Page chrome
 
-Four pages wrap themselves in [AppLayout](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/components/layout/AppLayout.tsx):
-Library, AddSong, Settings and PerformanceControlsPage. It's a full-height column with the
+Five pages wrap themselves in [AppLayout](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/components/layout/AppLayout.tsx):
+Library, AddSong, Settings, History and PerformanceControlsPage. It's a full-height column with the
 theme's background layers (`.theme-pattern` and `.theme-texture`, which each theme draws or hides), a scrolling `<main>`, and [NavBar](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/components/layout/NavBar.tsx)
 pinned to the bottom as a tab bar.
 
@@ -171,6 +172,7 @@ The tabs come from `useAccess` with the same checks the guards use:
 |---|---|
 | Songbook (`/`), Add (`/add`) | always |
 | Stage | host or admin. Highlighted when this browser is the TV in a live session. |
+| History | host or admin |
 | Controls | in a session and not the TV |
 | Settings | signed in |
 | Admin | admin |

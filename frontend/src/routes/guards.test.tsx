@@ -15,6 +15,9 @@ vi.mock("../pages/Settings", () => ({
 vi.mock("../pages/Stage", () => ({
   default: () => <div>stage-page</div>,
 }));
+vi.mock("../pages/History", () => ({
+  default: () => <div>history-page</div>,
+}));
 vi.mock("../pages/PerformanceControlsPage", () => ({
   default: () => <div>controls-page</div>,
 }));
@@ -153,6 +156,7 @@ describe("gate matrix", () => {
       "/add",
       "/settings",
       "/stage",
+      "/history",
       "/controls",
       "/admin",
     ]) {
@@ -166,9 +170,10 @@ describe("gate matrix", () => {
     expectFinalPage("/controls", GUEST, "controls-page");
   });
 
-  it("a session guest is bounced off Settings, Stage and Admin", () => {
+  it("a session guest is bounced off Settings, Stage, History and Admin", () => {
     expectFinalPage("/settings", GUEST, "library-page");
     expectFinalPage("/stage", GUEST, "library-page");
+    expectFinalPage("/history", GUEST, "library-page");
     expectFinalPage("/admin", GUEST, "library-page");
   });
 
@@ -180,12 +185,14 @@ describe("gate matrix", () => {
 
   it("a signed-in non-host account is bounced off Stage, Controls and Admin", () => {
     expectFinalPage("/stage", ACCOUNT_NOT_HOST, "library-page");
+    expectFinalPage("/history", ACCOUNT_NOT_HOST, "library-page");
     expectFinalPage("/controls", ACCOUNT_NOT_HOST, "library-page");
     expectFinalPage("/admin", ACCOUNT_NOT_HOST, "library-page");
   });
 
-  it("a host with no session reaches Stage but not Controls or Admin", () => {
+  it("a host with no session reaches Stage and History but not Controls or Admin", () => {
     expectFinalPage("/stage", HOST_NO_SESSION, "stage-page");
+    expectFinalPage("/history", HOST_NO_SESSION, "history-page");
     expectFinalPage("/controls", HOST_NO_SESSION, "library-page");
     expectFinalPage("/admin", HOST_NO_SESSION, "library-page");
   });

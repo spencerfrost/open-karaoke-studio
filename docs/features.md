@@ -23,6 +23,33 @@ lyrics system, sessions & realtime, player & stage), including the known bugs in
 
 How it works: [Song & Library Metadata](/domains/song-library).
 
+### Performance History
+**As a host, I want to see who sang what** so I can remember which songs each regular sings.
+
+**Features:**
+- **History (`/history`)**, a tab for hosts. Every song sung to 90%, three ways:
+  - **By singer:** each singer's songs ranked by how often they sang them, with totals and when
+    they last sang
+  - **By song:** how many times each song was sung and by whom, sortable by any column
+  - **Every performance:** one row per song sung, sortable
+- Search (song, artist or singer), pick one singer, or limit to the last 30, 90 or 365 days. The
+  filters apply to all three views
+- "Unknown Singer" rows (from before a name was required) count toward the totals; a switch
+  hides them
+- An admin sees every night; another host sees the nights they ran
+
+**Status:** ✅ Working
+
+**Key Files:**
+- [HistoryScreen.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/history/components/HistoryScreen.tsx) - The page
+- [historyStats.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/history/historyStats.ts) - Grouping and filters
+- [performance_history.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/performance_history.py) - API
+
+**Known Limitations:**
+- A singer is a name. One person under two names ("Hails" and "Hailey") shows as two singers
+
+---
+
 ### Browse Library
 **As a user, I want to browse my karaoke library** so I can find songs to add to the queue.
 

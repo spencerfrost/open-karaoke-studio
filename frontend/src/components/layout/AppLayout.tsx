@@ -8,6 +8,7 @@ import {
   Sliders,
   ShieldCheck,
   Settings,
+  History,
 } from "lucide-react";
 import { useAccess } from "@/hooks/useAccess";
 
@@ -51,6 +52,8 @@ const AppLayout: React.FC<AppLayoutProps> = ({
         icon: List,
         highlight: access.inSession && access.isStageDevice,
       });
+      // Same gate as the API: a host reads the nights they ran.
+      items.push({ name: "History", path: "/history", icon: History });
     }
 
     // Any non-stage device in a live session can reach /controls, host or not.

@@ -35,3 +35,15 @@ export function usePerformanceHistory(limit = 50, offset = 0) {
     `performance-history?limit=${limit}&offset=${offset}`,
   );
 }
+
+export interface AllPerformancesResponse {
+  items: PerformanceHistoryItem[];
+}
+
+/** Every finished performance the host may read, newest first. */
+export function useAllPerformances() {
+  return useApiQuery<AllPerformancesResponse, readonly [string, string]>(
+    ["performance-history", "all"] as const,
+    "performance-history/all",
+  );
+}

@@ -6,6 +6,7 @@ import AddSongPage from "../pages/AddSong";
 import SettingsPage from "../pages/Settings";
 import ThemePreviewPage from "../pages/ThemePreview";
 import StagePage from "../pages/Stage";
+import HistoryPage from "../pages/History";
 import PerformanceControlsPage from "../pages/PerformanceControlsPage";
 import Entry from "../pages/Entry";
 import AdminThreeTrackComparePage from "../pages/AdminThreeTrackComparePage";
@@ -48,6 +49,7 @@ const AppRoutes: React.FC = () => (
       {/* Host account. No session required - this route creates one. */}
       <Route element={<RequireCapability host />}>
         <Route path="/stage" element={<StagePage />} />
+        <Route path="/history" element={<HistoryPage />} />
       </Route>
 
       {/* A live session, on a performer's device. */}

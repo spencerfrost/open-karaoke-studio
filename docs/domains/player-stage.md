@@ -836,9 +836,25 @@ song.
 
 ## Performance history
 
-[`GET /api/performance-history`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/performance_history.py) is a host-only,
-paginated list of every song sung (finished, see below), newest first, across all sessions. The library's
-`RecentlySang` section reads it through `usePerformanceHistory`, and only a host sees that tab.
+[performance_history.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/performance_history.py)
+has two host-only reads of every song sung (finished, see below), newest first. An admin reads
+every session's rows; any other host reads only the sessions they ran, because hosts include the
+public demo accounts and the rows carry singer names and join codes. Timestamps go out tagged as
+UTC.
+
+- `GET /api/performance-history` is paginated. The library's `RecentlySang` tab reads it through
+  `usePerformanceHistory`, and only a host sees that tab.
+- `GET /api/performance-history/all` is every row at once, for the **History** page (`/history`,
+  [features/history](https://github.com/spencerfrost/open-karaoke-studio/tree/master/frontend/src/features/history)).
+  The page groups, sorts and filters in the browser
+  ([historyStats.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/history/historyStats.ts)),
+  three ways: **By singer** (each singer's songs ranked by times sung), **By song** (times sung
+  and who sang it, sortable by any column) and **Every performance**. A search box, a singer
+  picker and a period (all time, 30, 90 or 365 days) apply to all three. Singers are matched by
+  `lower(trim(name))` like the roster, and shown under their most-used spelling. Rows named
+  "Unknown Singer", which the songbook wrote when no name was given, count like any other singer
+  (most of March to September is under that name) and a switch hides them.
+  Deleted songs count toward a singer's total but are left out of the song rankings.
 
 A guest's phone shows **Songs You've Sung** in its place: `SongsYouveSung` finds the phone's own
 roster entry by name (`useMyPerformer`) and reads
