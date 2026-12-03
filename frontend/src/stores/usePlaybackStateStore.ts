@@ -473,7 +473,7 @@ export const usePlaybackStateStore = create<PlaybackStateState>((set, get) => {
         ensureRoomContext();
         monitor.prepare();
       } catch {
-        set({ error: "Failed to load or decode audio." });
+        set({ error: "This song didn't load." });
       } finally {
         set({ isLoading: false });
       }

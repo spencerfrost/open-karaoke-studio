@@ -7,7 +7,7 @@ import string
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, List, Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, true
 from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
 
 from app.utils.clock import utc_now
@@ -219,6 +219,25 @@ class SessionPlaybackState(Base):
     current_time: Mapped[float] = mapped_column(nullable=False, default=0.0)
     duration: Mapped[float] = mapped_column(nullable=False, default=0.0)
     is_ready: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Whether the loaded song has played at all: set by the first play after it
+    # reported ready. A song that never starts (its audio failed to load, or it
+    # was skipped during the count) gives its turn back and leaves no history.
+    # True with nothing loaded, so a state that predates /play counts as played.
+    started: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    # The pointer before and after /play recorded the loaded song's turn, so a
+    # song that never starts can put it back (see turn_service.give_back_turn).
+    turn_before_play_id: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        ForeignKey("session_performers.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    turn_after_play_id: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        ForeignKey("session_performers.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime,

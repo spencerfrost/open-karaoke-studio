@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 from app.db.database import get_db_session
 from app.db.models import KaraokeSession, SessionPlaybackState, User
+from app.services import turn_service
 from app.services.auth_service import verify_token
 from app.services.performance_history_service import record_finished_if_due
 from app.services.session_service import deactivate_session, find_session_member
@@ -28,7 +29,7 @@ from .presence import (
     build_performer_presence,
     find_linked_performer_id,
 )
-from .queue import get_current_queue_state
+from .queue import broadcast_queue_update, get_current_queue_state
 
 # Session-based performance state - separate state for each session
 session_performance_states = {}
@@ -180,8 +181,12 @@ def persist_session_playback_state(
     duration: Optional[float] = None,
     current_song_id: Optional[str] = None,
     is_ready: Optional[bool] = None,
-) -> None:
-    """Persist playback state updates for a session."""
+) -> bool:
+    """Persist playback state updates for a session.
+
+    Returns whether the turn moved, so the caller can send the queue again.
+    """
+    turn_moved = False
     with get_db_session() as db:
         playback_state = (
             db.query(SessionPlaybackState)
@@ -205,10 +210,51 @@ def persist_session_playback_state(
         if is_ready is not None:
             playback_state.is_ready = is_ready
 
+        # Playing once it's ready is what makes the loaded song count as sung
+        # at all. /play clears is_ready, so the song it replaced can't do this.
+        if (
+            playback_state.is_playing
+            and playback_state.is_ready
+            and not playback_state.started
+        ):
+            playback_state.started = True
+            session = (
+                db.query(KaraokeSession)
+                .filter(KaraokeSession.session_id == session_id)
+                .first()
+            )
+            if session is not None:
+                turn_moved = turn_service.retake_turn(db, session, playback_state)
+
         if current_time is not None:
             record_finished_if_due(db, playback_state)
 
         db.commit()
+    return turn_moved
+
+
+def record_song_failed(session_id: str) -> bool:
+    """The stage couldn't load the song's audio: it isn't ready, and its turn
+    goes back to the singer (see `turn_service.give_back_turn`). Returns
+    whether the turn moved."""
+    with get_db_session() as db:
+        playback_state = (
+            db.query(SessionPlaybackState)
+            .filter(SessionPlaybackState.session_id == session_id)
+            .first()
+        )
+        session = (
+            db.query(KaraokeSession)
+            .filter(KaraokeSession.session_id == session_id)
+            .first()
+        )
+        if playback_state is None or session is None:
+            return False
+        playback_state.is_ready = False
+        playback_state.is_playing = False
+        turn_moved = turn_service.give_back_turn(db, session, playback_state)
+        db.commit()
+    return turn_moved
 
 
 def cleanup_session_performance_state(session_id: str):
@@ -470,7 +516,7 @@ async def websocket_unified_session_endpoint(
                 if duration is not None:
                     session_state["duration"] = duration
 
-                persist_session_playback_state(
+                turn_moved = persist_session_playback_state(
                     session_id,
                     is_playing=is_playing,
                     current_time=current_time,
@@ -483,6 +529,8 @@ async def websocket_unified_session_endpoint(
                     {"type": "performance_state", "state": session_state},
                     exclude=websocket,
                 )
+                if turn_moved:
+                    await broadcast_queue_update(manager, session_id)
 
             elif message_type in [
                 "playback_play",
@@ -490,6 +538,7 @@ async def websocket_unified_session_endpoint(
                 "reset_player_state",
                 "song_loaded",
                 "song_ready",
+                "song_failed",
             ]:
                 if not is_session_owner:
                     await websocket.send_text(
@@ -504,9 +553,16 @@ async def websocket_unified_session_endpoint(
                     continue
 
                 session_state = get_session_performance_state(session_id)
+                turn_moved = False
                 if message_type == "playback_play":
                     session_state["is_playing"] = True
-                    persist_session_playback_state(session_id, is_playing=True)
+                    turn_moved = persist_session_playback_state(
+                        session_id, is_playing=True
+                    )
+                elif message_type == "song_failed":
+                    session_state["is_playing"] = False
+                    session_state["is_ready"] = False
+                    turn_moved = record_song_failed(session_id)
                 elif message_type == "playback_pause":
                     session_state["is_playing"] = False
                     persist_session_playback_state(session_id, is_playing=False)
@@ -547,6 +603,8 @@ async def websocket_unified_session_endpoint(
                     {"type": message_type, "state": session_state},
                     exclude=websocket,
                 )
+                if turn_moved:
+                    await broadcast_queue_update(manager, session_id)
 
             # === QUEUE MANAGEMENT MESSAGES ===
             elif message_type == "join_queue_room":

@@ -193,7 +193,12 @@ def _has_sung(
     )
 
 
-def record_play(db: Session, session: KaraokeSession, item: KaraokeQueueItem) -> None:
+def record_play(
+    db: Session,
+    session: KaraokeSession,
+    item: KaraokeQueueItem,
+    playback_state: SessionPlaybackState,
+) -> None:
     """Record that `item` has started. Called by `/play`, and nowhere else.
 
     The turn follows whoever sings, so the circle never holds a debt that the
@@ -209,11 +214,27 @@ def record_play(db: Session, session: KaraokeSession, item: KaraokeQueueItem) ->
       They're seated at the turn instead, just ahead of the holder, who is
       still up next.
 
+    The pointer before and after is kept on `playback_state`, so a song that
+    never starts can give the turn back (`give_back_turn`).
+
     Append mode has no circle, so there is nothing to record.
     """
+    playback_state.turn_before_play_id = None
+    playback_state.turn_after_play_id = None
     if session.queue_order_mode != "rotation":
         return
 
+    # The holder, not the raw pointer: an unset pointer means the first seat.
+    before = queue_ordering.current_holder(db, session)
+    _move_pointer_for_play(db, session, item)
+    playback_state.turn_before_play_id = before.id if before else None
+    playback_state.turn_after_play_id = session.turn_performer_id
+
+
+def _move_pointer_for_play(
+    db: Session, session: KaraokeSession, item: KaraokeQueueItem
+) -> None:
+    """The pointer move for `item` starting; the rules are in `record_play`."""
     was_bumped = session.bumped_item_id == item.id
     if was_bumped:
         session.bumped_item_id = None
@@ -235,6 +256,71 @@ def record_play(db: Session, session: KaraokeSession, item: KaraokeQueueItem) ->
         session.turn_performer_id = holder.id
     else:
         _point_after(session, circle, performer)
+
+
+def give_back_turn(
+    db: Session, session: KaraokeSession, playback_state: SessionPlaybackState
+) -> bool:
+    """The loaded song hasn't played and won't for now: undo its turn.
+
+    Its audio failed to load, or it is leaving (skipped, removed, replaced)
+    before anyone pressed play. Either way it wasn't anyone's turn, so the
+    pointer goes back to where it was before `/play`: the handoff screen names
+    the same singer again. Only if nothing else has moved the pointer since (a
+    skip, a remove, an insert) and that singer is still in the circle;
+    otherwise the newer move stands. Calling it twice changes nothing.
+    Returns whether the pointer moved.
+
+    A walk-up's first song keeps the seat it gave them. They're just ahead of
+    the holder, and since nothing was logged, their next song is still their
+    first and seats them at the turn again.
+    """
+    if playback_state.started or session.queue_order_mode != "rotation":
+        return False
+    before = playback_state.turn_before_play_id
+    after = playback_state.turn_after_play_id
+    if before is None or after is None or before == after:
+        return False
+    if session.turn_performer_id != after:
+        return False
+    holder = db.get(SessionPerformer, before)
+    if holder is None or not holder.is_active:
+        return False
+    session.turn_performer_id = before
+    logger.info(
+        "Song didn't start in session %s: the turn goes back to %r",
+        session.session_id,
+        holder.name,
+    )
+    return True
+
+
+def retake_turn(
+    db: Session, session: KaraokeSession, playback_state: SessionPlaybackState
+) -> bool:
+    """The loaded song has started after all (Try Again worked): redo the turn
+    `give_back_turn` undid. A no-op when nothing was given back. Returns whether
+    the pointer moved."""
+    if session.queue_order_mode != "rotation":
+        return False
+    before = playback_state.turn_before_play_id
+    after = playback_state.turn_after_play_id
+    if before is None or after is None or before == after:
+        return False
+    if session.turn_performer_id != before:
+        return False
+    performer = db.get(SessionPerformer, after)
+    if performer is None or not performer.is_active:
+        return False
+    session.turn_performer_id = after
+    return True
+
+
+def forget_turn_undo(playback_state: SessionPlaybackState) -> None:
+    """Nothing is loaded any more, so there is no turn to give back or retake."""
+    playback_state.started = True
+    playback_state.turn_before_play_id = None
+    playback_state.turn_after_play_id = None
 
 
 def skip(db: Session, session: KaraokeSession, turn: Turn) -> None:

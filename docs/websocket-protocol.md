@@ -147,6 +147,7 @@ interface JobData {
 | `playback_pause` | Song paused | none |
 | `song_loaded` | Song loaded, ready to play | `{ state: PerformanceState }` |
 | `song_ready` | Song fully ready | `{ state: PerformanceState }` |
+| `song_failed` | The song's audio didn't load | `{ state: PerformanceState }` |
 
 ##### Queue Events
 
@@ -192,11 +193,12 @@ interface JobData {
 | Type | Description | Sender | Payload |
 |------|-------------|--------|---------|
 | `update_player_state` | Update playback position. The first report past 90% of the song logs it as sung | Host | `{ isPlaying?, currentTime?, duration? }` |
-| `playback_play` | Start playback | Host | none |
+| `playback_play` | Start playback. The first play of a ready song marks it as played, and takes back a turn `song_failed` gave back | Host | none |
 | `playback_pause` | Pause playback | Host | none |
 | `reset_player_state` | Reset playback | Host | none |
 | `song_loaded` | Song loaded | Host | `{ songId, duration, currentTime?, isPlaying? }` |
 | `song_ready` | Song ready to play | Host | `{ songId, duration, currentTime?, isPlaying?, isReady? }` |
+| `song_failed` | The song's audio didn't load. Gives the song's turn back; sends `queue_updated` if the turn moved | Host | `{ songId }` |
 
 ##### Queue Management
 
@@ -299,6 +301,7 @@ sequenceDiagram
 | `playback_pause` | ✅ | ❌ |
 | `song_loaded` | ✅ | ❌ |
 | `song_ready` | ✅ | ❌ |
+| `song_failed` | ✅ | ❌ |
 | `reset_player_state` | ✅ | ❌ |
 | `join_performance` | ✅ | ✅ |
 | `join_queue_room` | ✅ | ✅ |

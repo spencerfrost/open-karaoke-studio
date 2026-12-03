@@ -315,7 +315,7 @@ account, and any other session's device, gets one 403 whether the session exists
 | Read the recap playlist | `GET /{id}/playlist` | In the session |
 
 On the session WebSocket, `update_player_state`, `playback_play`, `playback_pause`,
-`reset_player_state`, `song_loaded` and `song_ready` are owner-only and answer `permission_denied`
+`reset_player_state`, `song_loaded`, `song_ready` and `song_failed` are owner-only and answer `permission_denied`
 otherwise. Everything else is open to any connection in the room.
 
 ## The two WebSockets
@@ -413,7 +413,7 @@ Client → server ([`websocket_unified_session_endpoint`](https://github.com/spe
 | `join_performance` | — | Replies `performance_state` with the session's in-memory state. |
 | `update_performance_control {control, value}` | control whitelist | Sets one of the mix/display controls (`PERFORMANCE_CONTROLS`: the three volumes, `lyrics_size`, `lyrics_offset`) and relays `control_updated` to the others. Any other key gets `permission_denied`. |
 | `update_player_state {isPlaying, currentTime, duration}` | owner | Updates and persists, relays `performance_state`. The first report past 90% of the song logs it to `performance_history`. |
-| `playback_play` / `playback_pause` / `reset_player_state` / `song_loaded` / `song_ready` | owner | Updates and persists, relays the same type with `state`. |
+| `playback_play` / `playback_pause` / `reset_player_state` / `song_loaded` / `song_ready` / `song_failed` | owner | Updates and persists, relays the same type with `state`. `song_failed` gives the loaded song's turn back, and `playback_play` on a ready song that was given back takes it again; either sends `queue_updated` when the pointer moves. |
 | `join_queue_room` | — | Replies `queue_joined`. The socket is already in the room. This is just a handshake the Stage uses as its cue to ask for the queue. |
 | `request_queue_update` | — | Replies `queue_updated` with `current`/`upcoming`/`items`, without `turn` (see [debt](#two-queue-serializers-and-one-of-them-is-thrown-away)). Every item carries `performerId`. |
 | `presence {visible, on_controls}` | — | Records whether this socket's page is on screen and on `/controls`, against the device it authenticated as. Replies `presence_acknowledged {performer_id}` (this device's roster seat, or `null`), and broadcasts `presence_updated` if the device's summary changed. Non-boolean fields get `permission_denied {reason: "Malformed presence report"}`. |
@@ -488,10 +488,13 @@ behind on, so a change to alignment or a new measurement reaches the song before
 `POST /{item_id}/play` is what the Stage calls when the handoff screen or the queue rail starts
 someone. It:
 
-1. writes the *previous* current item to `performance_history` if it didn't reach 90%, and deletes it,
+1. deals with the *previous* current item and deletes it. If it played, it's written to
+   `performance_history` unless it already reached 90%. If it never played, its turn is given back
+   and nothing is written (see [A song that never plays](#a-song-that-never-plays)),
 2. points `current_queue_item_id` at this item and resets playback to paused at 0,
 3. calls [`turn_service.record_play`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/turn_service.py), the only
-   automatic move of the pointer (see below),
+   automatic move of the pointer (see below), and keeps the pointer before and after on the
+   playback state. Asking for the item that's already loaded records nothing,
 4. broadcasts.
 
 ## The rotation
@@ -549,6 +552,34 @@ the item is already `upcoming[0]`.
 | **Undo** | `/performers/{id}/restore` | Back onto them only if `holder_id` still matches | Otherwise they just rejoin their seat. |
 | Rejoin any other way (queue a song under their name, phone join, typed) | `roster_service.mark_active` | — | Goes to the **end** of the circle with a fresh seat. |
 | **Bump** | `/{item_id}/bump` | Untouched | Sets `bumped_item_id`. Owner-only, rotation only, refuses the item that's playing. |
+| The loaded song's audio fails to load | WS `song_failed` → `give_back_turn` | Back to where it was before `/play` | See below. |
+| The loaded song leaves before it played (replaced, `/skip`, removed) | `/play`, `/skip`, `DELETE /{item_id}` → `give_back_turn` | Back to where it was before `/play` | Calling it again after `song_failed` changes nothing. |
+| The song plays after all (Try Again worked) | WS `playback_play` once ready → `retake_turn` | Forward again, to where `/play` put it | Only if it was given back. |
+
+### A song that never plays
+
+`/play` moves the pointer before anything has played, so a song whose stems 404 or won't decode
+would otherwise cost its singer the turn. The playback state keeps three things for the loaded
+song: `started`, and `turn_before_play_id` / `turn_after_play_id`, the holder before `/play` and
+the pointer after it.
+
+- **`started`** goes false at `/play` and true the first time the song is playing while
+  `is_ready` is set (`persist_session_playback_state`). `/play` clears `is_ready`, and the stage
+  sends `song_ready` only after the stems decode, so a stale report from the song it replaced
+  can't set it. With nothing loaded it is true.
+- **[`give_back_turn`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/turn_service.py)**
+  runs when the stage sends `song_failed`, and when an unstarted song is replaced, skipped or
+  removed. It puts the pointer back on the earlier holder, so the handoff screen names the same
+  singer, with their next song. It only does so if the pointer is still where `/play` left it and
+  that person is still in the circle: a skip, remove or insert since then stands.
+- **`retake_turn`** undoes the give-back when the song plays after all.
+- A song that never played writes no `performance_history` row, so a walk-up whose first song
+  failed still gets first-song seating on their next one. The seat their failed song gave them
+  is kept: it is just ahead of the holder, and the next song puts them there again.
+- A bumped extra song, or a first song of the night, didn't move the pointer, so there's nothing
+  to give back.
+
+The broadcast after `song_failed` or `retake_turn` goes out only when the pointer moved.
 
 **Concurrency is first write wins.** The handoff actions send `expected_performer_id`, the turn
 the screen was showing when someone tapped. `_check_expected` 409s if the server's turn differs,
@@ -716,8 +747,8 @@ rings.
   `playlist-ABCD` job. Both endpoints ignore a job older than the session row, so the old playlist
   isn't handed over, and `POST` replaces it. A failed generation still can't be retried, since
   the failed job is this session's own.
-- **`/skip` (skip the song playing now) doesn't record `performance_history`** and doesn't touch
-  the turn, unlike moving on with `/play`. It has no frontend caller today, so this is latent.
+- **`/skip` (skip the song playing now) doesn't record `performance_history`**, and touches the
+  turn only to give back an unstarted song's, unlike moving on with `/play`. It has no frontend caller today, so this is latent.
 - **`join-by-id` uses the caller's IP as the device id** and returns no `device_id`. That makes it
   a device that can never authenticate as a member. The client only takes this path when the code
   isn't 4 characters, which since `session_id == display_code` never happens.

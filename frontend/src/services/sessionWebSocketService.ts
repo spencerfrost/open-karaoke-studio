@@ -441,6 +441,14 @@ class SessionWebSocketService {
     });
   }
 
+  /**
+   * The song's audio didn't load. The server gives its turn back to the
+   * singer, since nobody sang it.
+   */
+  songFailed(songId: string) {
+    this.send({ type: "song_failed", songId });
+  }
+
   // === PRESENCE ===
 
   /**

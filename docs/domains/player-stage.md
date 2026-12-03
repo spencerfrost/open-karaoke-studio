@@ -463,7 +463,7 @@ stateDiagram-v2
     NoSong --> Loading: setSongAndLoad(id)<br/>(nothing playing)
     FadingOut --> Loading: fade done (3 s)<br/>cleanup · setSongId
     Loading --> Ready: stems decoded<br/>isReady = true · song_ready
-    Loading --> Error: fetch / decode failed
+    Loading --> Error: fetch / decode failed<br/>song_failed
     Error --> Loading: Try Again
     Ready --> Playing: countdown done, or Play
     Playing --> Paused: Pause
@@ -478,6 +478,11 @@ stateDiagram-v2
 `Ended` is `songEnded: true` in `usePlaybackStateStore`, and that's what moves the shell to the
 handoff screen. "Paused" and "Ready" are the same flags (`isReady && !isPlaying`); they differ only
 in whether `currentTime` is zero.
+
+`Error` stays put until someone presses Try Again (`reload()`, which keeps the song's loudness
+correction). `useKaraokePlayer` loads a song the store has switched to but not loaded, and skips
+that while the store holds an error, so a failed load is asked for once, not again each time it
+ends.
 
 ### Starting a song
 
@@ -579,6 +584,7 @@ The TV is the session owner's device, so the server accepts its player messages.
 |---|---|---|
 | A song is set | `song_loaded {songId, duration}` | Updates and persists the session's playback state, relays to the room |
 | Stems decoded | `song_ready {songId, duration}` | Same, with `is_ready` |
+| Stems failed to load or decode | `song_failed {songId}` | Clears `is_ready` and gives the song's turn back (see [Sessions § A song that never plays](sessions-realtime.md#a-song-that-never-plays)) |
 | Play / pause pressed | `playback_play` / `playback_pause` | Same |
 | Every 300 ms while playing, and on pause/seek | `update_player_state {isPlaying, currentTime, duration}` | Persists, relays `performance_state`, and logs the song as sung the first time it passes 90% |
 | A fader or lyrics size/offset changes, a song loads, or the TV reconnects as owner | `update_performance_control {control, value}` | Updates the in-memory dict, relays `control_updated`. Not persisted. |
@@ -878,7 +884,8 @@ is the only writer, from two places:
   `is_ready`: `/play` clears that until the new song reports ready, so a late report from the song
   it replaced can't log the new one.
 - **When the next song replaces it.** `POST /api/karaoke-queue/{id}/play` writes a row for the
-  previous song only if it isn't linked yet, with `finished_at` null.
+  previous song only if it isn't linked yet, with `finished_at` null. A song that never played
+  (playback state `started` false) gets no row.
 
 Who reads which:
 
@@ -911,8 +918,6 @@ stage starts songs by itself, so the panel keeps these small.
   TV) and `useSessionConnection` (the phone) call it, and every remount of `KaraokePlayer` (leaving
   `/stage` and coming back) adds another set, so a remote `playback_play` calls `play()` once per
   set.
-- **`reload()` drops the loudness correction.** "Try Again" calls `setSongAndLoad` without
-  `gainDb`, so the retried song plays un-normalized.
 - **Lyrics size is three-way.** `setLyricsSize` writes the UI store, the persisted settings store
   and the WebSocket. Every other control is two-way.
 - **`isPlaying` from the WebSocket is written straight onto the facade**, not into

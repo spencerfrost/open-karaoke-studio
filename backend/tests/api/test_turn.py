@@ -79,9 +79,10 @@ def _add_item(db, session, performer, position=1):
     return item
 
 
-def _play(db, session, item):
+def _play(db, session, item, starts=True):
     """What /play does to the rotation: the previous song leaves, this one
-    becomes current, and the turn is recorded."""
+    becomes current, and the turn is recorded. Then, unless `starts` is False
+    (its audio failed to load), the stage plays it."""
     state = db.query(SessionPlaybackState).filter_by(session_id="AAAA").first()
     if state is None:
         state = SessionPlaybackState(session_id="AAAA")
@@ -89,17 +90,21 @@ def _play(db, session, item):
     elif state.current_queue_item_id is not None:
         previous = db.get(KaraokeQueueItem, state.current_queue_item_id)
         if previous is not None and previous.id != item.id:
-            db.add(
-                PerformanceHistory(
-                    song_id=previous.song_id,
-                    singer_name=previous.singer_name,
-                    session_id="AAAA",
-                    performer_id=previous.performer_id,
+            turn_service.give_back_turn(db, session, state)
+            if state.started:
+                db.add(
+                    PerformanceHistory(
+                        song_id=previous.song_id,
+                        singer_name=previous.singer_name,
+                        session_id="AAAA",
+                        performer_id=previous.performer_id,
+                    )
                 )
-            )
             db.delete(previous)
     state.current_queue_item_id = item.id
-    turn_service.record_play(db, session, item)
+    state.started = False
+    turn_service.record_play(db, session, item, state)
+    state.started = starts
     db.commit()
 
 
@@ -701,3 +706,197 @@ def test_play_endpoint_records_the_turn(client, db):
     db.expire_all()
     session = db.query(KaraokeSession).filter_by(session_id="AAAA").one()
     assert session.turn_performer_id == dan.id
+
+
+# ---------------------------------------------------------------------------
+# A song that never starts
+# ---------------------------------------------------------------------------
+
+
+def _state(db):
+    return db.query(SessionPlaybackState).filter_by(session_id="AAAA").one()
+
+
+def _fail_current(db, session):
+    """The stage's `song_failed`: the loaded song's audio didn't load."""
+    turn_service.give_back_turn(db, session, _state(db))
+    db.commit()
+
+
+def test_a_song_that_fails_to_load_gives_the_turn_back(db):
+    """Prod: a song with an empty folder failed on the stage, and its singer
+    still lost the turn. Now they're up again, with their next song."""
+    session = _make_session(db)
+    _make_song(db)
+    spencer, dan = _people(db, "Spencer", "Dan")
+    _add_item(db, session, spencer)
+    second = _add_item(db, session, spencer)
+    _add_item(db, session, dan)
+
+    _play(db, session, compute_turn(db, "AAAA").item, starts=False)
+    assert _holder(db).id == dan.id
+    _fail_current(db, session)
+
+    turn = compute_turn(db, "AAAA")
+    assert turn.performer.id == spencer.id
+    assert turn.item.id == second.id
+    assert _singers(db, session, 2) == ["Spencer", "Dan"]
+
+
+def test_try_again_that_works_retakes_the_turn(db):
+    session = _make_session(db)
+    _make_song(db)
+    spencer, dan = _people(db, "Spencer", "Dan")
+    _add_item(db, session, spencer)
+    _add_item(db, session, dan)
+    _play(db, session, compute_turn(db, "AAAA").item, starts=False)
+    _fail_current(db, session)
+    assert _holder(db).id == spencer.id
+
+    state = _state(db)
+    state.started = True
+    assert turn_service.retake_turn(db, session, state) is True
+    db.commit()
+
+    assert _holder(db).id == dan.id
+
+
+def test_a_failed_song_replaced_leaves_no_history_and_no_spent_turn(db):
+    """Skipped past without the stage reporting the failure (an old stage, or a
+    song skipped during the count): replacing it still gives the turn back."""
+    session = _make_session(db)
+    _make_song(db)
+    spencer, dan, sarah = _people(db, "Spencer", "Dan", "Sarah")
+    for p in (spencer, spencer, dan, sarah):
+        _add_item(db, session, p)
+
+    _play(db, session, compute_turn(db, "AAAA").item, starts=False)
+    _play(db, session, compute_turn(db, "AAAA").item)  # Dan's, from "next up"
+
+    assert db.query(PerformanceHistory).count() == 0
+    # Spencer's song never played, so it was Dan's first song of the night:
+    # Dan is seated ahead of Spencer, who is still owed his turn.
+    assert _singers(db, session, 2) == ["Spencer", "Sarah"]
+
+
+def test_a_walk_ups_failed_first_song_is_still_their_first(db):
+    session = _make_session(db)
+    _make_song(db)
+    spencer, dan = _people(db, "Spencer", "Dan")
+    for p in (spencer, dan, spencer, dan):
+        _add_item(db, session, p)
+    assert _singers(db, session, 1) == ["Spencer"]
+
+    (jess,) = _people(db, "Jess")
+    _play(db, session, _add_item(db, session, jess), starts=False)
+    _fail_current(db, session)
+    _play(db, session, _add_item(db, session, jess))
+
+    assert _holder(db).id == dan.id
+    assert _singers(db, session, 2) == ["Dan", "Spencer"]
+
+
+def test_giving_back_never_undoes_a_later_move(db):
+    """A skip after the failure moved the pointer on: that move stands."""
+    session = _make_session(db)
+    _make_song(db)
+    spencer, dan, sarah = _people(db, "Spencer", "Dan", "Sarah")
+    for p in (spencer, dan, sarah):
+        _add_item(db, session, p)
+    _play(db, session, compute_turn(db, "AAAA").item, starts=False)
+    turn_service.skip(db, session, compute_turn(db, "AAAA"))
+    db.commit()
+    assert _holder(db).id == sarah.id
+
+    _fail_current(db, session)
+
+    assert _holder(db).id == sarah.id
+
+
+def test_a_bumped_extra_song_that_fails_moves_nothing(db):
+    session = _make_session(db)
+    _make_song(db)
+    spencer, dan = _people(db, "Spencer", "Dan")
+    _add_item(db, session, spencer)
+    dans = _add_item(db, session, dan)
+    session.bumped_item_id = dans.id
+    db.commit()
+
+    _play(db, session, dans, starts=False)
+    assert turn_service.give_back_turn(db, session, _state(db)) is False
+    assert _holder(db).id == spencer.id
+
+
+def test_song_failed_then_play_over_the_websocket(db):
+    """The stage's messages: `song_failed` gives the turn back, and a play
+    once the song is ready (Try Again worked) takes it again."""
+    from app.ws.session_specific import (
+        persist_session_playback_state,
+        record_song_failed,
+    )
+
+    session = _make_session(db)
+    _make_song(db)
+    spencer, dan = _people(db, "Spencer", "Dan")
+    _add_item(db, session, spencer)
+    _add_item(db, session, dan)
+    _play(db, session, compute_turn(db, "AAAA").item, starts=False)
+
+    assert record_song_failed("AAAA") is True
+    db.expire_all()
+    assert _holder(db).id == spencer.id
+
+    # A play before the song is ready doesn't count.
+    assert persist_session_playback_state("AAAA", is_playing=True) is False
+    db.expire_all()
+    assert _state(db).started is False
+
+    persist_session_playback_state("AAAA", is_ready=True, is_playing=False)
+    assert persist_session_playback_state("AAAA", is_playing=True) is True
+    db.expire_all()
+    assert _state(db).started is True
+    assert _holder(db).id == dan.id
+
+
+def test_play_endpoint_gives_back_the_turn_of_a_song_that_never_started(client, db):
+    session = _make_session(db)
+    _make_song(db)
+    spencer, dan, sarah = _people(db, "Spencer", "Dan", "Sarah")
+    spencers = _add_item(db, session, spencer)
+    dans = _add_item(db, session, dan)
+    _add_item(db, session, sarah)
+
+    assert (
+        client.post(
+            f"/api/karaoke-queue/{spencers.id}/play?session_code=AAAA"
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(f"/api/karaoke-queue/{dans.id}/play?session_code=AAAA").status_code
+        == 200
+    )
+
+    db.expire_all()
+    assert db.query(PerformanceHistory).count() == 0
+    # Spencer's song never played, so it isn't his turn spent: Dan's first
+    # song seats him ahead of Spencer, who is up next.
+    session = db.query(KaraokeSession).filter_by(session_id="AAAA").one()
+    assert session.turn_performer_id == spencer.id
+
+
+def test_skip_endpoint_gives_back_the_turn_of_a_song_that_never_started(client, db):
+    session = _make_session(db)
+    _make_song(db)
+    spencer, dan = _people(db, "Spencer", "Dan")
+    spencers = _add_item(db, session, spencer)
+    _add_item(db, session, dan)
+
+    client.post(f"/api/karaoke-queue/{spencers.id}/play?session_code=AAAA")
+    response = client.post("/api/karaoke-queue/skip?session_code=AAAA")
+    assert response.status_code == 200
+
+    db.expire_all()
+    session = db.query(KaraokeSession).filter_by(session_id="AAAA").one()
+    assert session.turn_performer_id == spencer.id
+    assert _state(db).started is True

@@ -105,12 +105,15 @@ export const useKaraokePlayer = (
       setSongAndLoad(song.id, duration, song.title, song.artist, song.gainDb);
     } else if (
       // If the store already has this songId but audio wasn't loaded yet,
-      // trigger a load to avoid getting stuck with disabled controls.
+      // trigger a load to avoid getting stuck with disabled controls. Not
+      // after a failed load: that would ask again the moment it ends, many
+      // times a second, forever. Try Again is how a failed song loads again.
       song &&
       songId &&
       songId === currentSongId &&
       !isReady &&
-      !isAudioLoading
+      !isAudioLoading &&
+      !storeError
     ) {
       // Fire and forget; store will update isReady/isLoading accordingly.
       void load();
@@ -123,6 +126,7 @@ export const useKaraokePlayer = (
     setSongAndLoad,
     isReady,
     isAudioLoading,
+    storeError,
     load,
   ]);
 
@@ -199,7 +203,13 @@ export const useKaraokePlayer = (
     if (song) {
       cleanup();
       const duration = getSongDuration(song);
-      await setSongAndLoad(song.id, duration, song.title, song.artist);
+      await setSongAndLoad(
+        song.id,
+        duration,
+        song.title,
+        song.artist,
+        song.gainDb,
+      );
     }
   }, [song, cleanup, setSongAndLoad]);
 

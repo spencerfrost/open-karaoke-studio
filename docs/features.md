@@ -264,6 +264,8 @@ Playing, removing, bumping and reordering are for the session owner only.
 - The turn follows whoever sings: after an out-of-turn song, the person in the next seat is up.
   Someone's first song of the night, sung out of turn, seats them just ahead of whoever was up,
   who stays up. A bumped song for someone else is an extra song and moves nobody
+- A song that never plays (its audio won't load, or it's skipped before anyone presses play)
+  costs nobody their turn: the same singer is up again, with their next song
 - From the [Handoff Screen](#handoff-screen): Skip my turn, Add performer (they sing now and keep
   that seat), Remove from rotation (with undo)
 - When two devices act at once, the first one wins and the other is quietly told
@@ -311,7 +313,8 @@ How it works: [Player, Stage & Performance](/domains/player-stage).
   - "{Singer}, open your phone" across the top during the intro of a song while the singer's linked
     phone is closed, locked or in the background, once per singer per session (see
     [Mobile Performance Controls](#mobile-performance-controls))
-  - Error message with Try Again
+  - "This song didn't load." with Try Again, when the song's audio won't load. It asks once, not
+    over and over
 - **Fullscreen:** the transport's fullscreen button or the F key
 - **Background Music:**
   - Keeps playing while the stage browses the songbook (see Stage Now-Playing Bar)
@@ -327,9 +330,6 @@ How it works: [Player, Stage & Performance](/domains/player-stage).
 - [OpenYourPhonePrompt.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/components/OpenYourPhonePrompt.tsx) - "Open your phone"
 - [useKaraokePlayerStore.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/useKaraokePlayerStore.ts) - Player state
 - [usePlaybackStateStore.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/usePlaybackStateStore.ts) - Web Audio engine
-
-**Known Limitations:**
-- "Try Again" reloads the song without its loudness correction
 
 ---
 

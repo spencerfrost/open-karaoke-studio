@@ -27,6 +27,7 @@ vi.mock("../services/sessionWebSocketService", () => ({
     pause: vi.fn(),
     songLoaded: vi.fn(),
     songReady: vi.fn(),
+    songFailed: vi.fn(),
   },
 }));
 
@@ -493,6 +494,24 @@ describe("useKaraokePlayerStore", () => {
       const fade = fadeNode();
       expect(fade.gain.value).toBe(1);
       expect(fade.gain.setValueCurveAtTime).not.toHaveBeenCalled();
+    });
+
+    it("a song whose audio won't load reports song_failed, not song_ready", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => ({ ok: false, status: 404 })),
+      );
+      const store = useKaraokePlayerStore.getState();
+      store.setSongId("missing-stems", 180);
+      await store.load();
+
+      expect(usePlaybackStateStore.getState().error).toBe(
+        "This song didn't load.",
+      );
+      expect(sessionWebSocketService.songReady).not.toHaveBeenCalled();
+      expect(sessionWebSocketService.songFailed).toHaveBeenCalledWith(
+        "missing-stems",
+      );
     });
 
     it("switches straight away when nothing is playing", async () => {

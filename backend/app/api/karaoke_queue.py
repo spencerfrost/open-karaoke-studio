@@ -45,7 +45,13 @@ from app.services.queue_ordering import (
     get_ordered_queue_items,
 )
 from app.services.roster_service import resolve_or_create_performer_verbose
-from app.services.turn_service import compute_turn, record_play, serialize_turn
+from app.services.turn_service import (
+    compute_turn,
+    forget_turn_undo,
+    give_back_turn,
+    record_play,
+    serialize_turn,
+)
 from app.ws.connection_manager import SessionConnectionManager
 from app.ws.queue import broadcast_queue_update, broadcast_roster_update
 
@@ -459,12 +465,14 @@ async def remove_from_queue(
     playback_state = get_or_create_playback_state(db, session_code)
 
     if playback_state.current_queue_item_id == item.id:
+        give_back_turn(db, session, playback_state)
         playback_state.current_queue_item_id = None
         playback_state.current_song_id = None
         playback_state.is_playing = False
         playback_state.current_time = 0
         playback_state.duration = 0
         playback_state.is_ready = False
+        forget_turn_undo(playback_state)
 
     db.delete(item)
     reindex_upcoming_positions(db, session_code, playback_state.current_queue_item_id)
@@ -597,12 +605,10 @@ async def play_queue_item(
         raise HTTPException(status_code=404, detail="Song not found")
 
     playback_state = get_or_create_playback_state(db, session_code)
+    is_new_song = playback_state.current_queue_item_id != item.id
 
     # Remove previous current item from queue once a new current item is loaded
-    if (
-        playback_state.current_queue_item_id is not None
-        and playback_state.current_queue_item_id != item.id
-    ):
+    if is_new_song and playback_state.current_queue_item_id is not None:
         previous_current_item = (
             db.query(KaraokeQueueItem)
             .filter(
@@ -612,7 +618,10 @@ async def play_queue_item(
             .first()
         )
         if previous_current_item:
-            record_replaced(db, previous_current_item)
+            # A song that never played wasn't anyone's turn, and nobody sang it.
+            give_back_turn(db, session, playback_state)
+            if playback_state.started:
+                record_replaced(db, previous_current_item)
             db.delete(previous_current_item)
 
     # Mark selected queue item as the explicit current loaded item
@@ -625,7 +634,10 @@ async def play_queue_item(
 
     # Starting a song is the only thing that moves the pointer on its own: the
     # turn follows whoever sings. Needs the previous song's history row above.
-    record_play(db, session, item)
+    # Asking for the song that's already loaded starts nothing new.
+    if is_new_song:
+        playback_state.started = False
+        record_play(db, session, item, playback_state)
 
     reindex_upcoming_positions(db, session_code, playback_state.current_queue_item_id)
 
@@ -674,6 +686,7 @@ async def skip_current_song(
             .first()
         )
         if current_item:
+            give_back_turn(db, session, playback_state)
             db.delete(current_item)
 
     playback_state.current_queue_item_id = None
@@ -682,6 +695,7 @@ async def skip_current_song(
     playback_state.current_time = 0
     playback_state.duration = 0
     playback_state.is_ready = False
+    forget_turn_undo(playback_state)
 
     reindex_upcoming_positions(db, session_code, None)
     db.commit()

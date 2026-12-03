@@ -164,6 +164,8 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
         (data?.songId as string) || "",
         (data?.duration as number) || 0,
       );
+    } else if (messageType === "song_failed") {
+      sessionWebSocketService.songFailed((data?.songId as string) || "");
     }
   }
 
@@ -480,7 +482,12 @@ export const useKaraokePlayerStore = create<KaraokePlayerState>((set, get) => {
 
     load: async () => {
       await usePlaybackStateStore.getState().load();
-      const duration = usePlaybackStateStore.getState().duration;
+      const { duration, isReady } = usePlaybackStateStore.getState();
+      if (!isReady) {
+        // The server gives the turn back: nobody can sing a song that won't load.
+        socketEmit("song_failed", { songId: get().songId });
+        return;
+      }
       socketEmit("song_ready", {
         songId: get().songId,
         duration,
