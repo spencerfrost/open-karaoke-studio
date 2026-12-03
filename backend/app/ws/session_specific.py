@@ -153,24 +153,33 @@ def get_session_performance_state(session_id: str):
     return session_performance_states[session_id]
 
 
-def hydrate_session_performance_state_from_db(session_id: str):
-    """Hydrate in-memory performance state from persisted playback state."""
+def load_persisted_playback_state(session_id: str) -> Optional[dict]:
+    """The session's persisted playback state, as plain data, or None.
+
+    Blocking: async code runs it with `asyncio.to_thread`, then applies it to the
+    in-memory state with `hydrate_session_performance_state`.
+    """
     with get_db_session() as db:
         playback_state = (
             db.query(SessionPlaybackState)
             .filter(SessionPlaybackState.session_id == session_id)
             .first()
         )
-
         if not playback_state:
-            return
+            return None
+        return {
+            "is_playing": playback_state.is_playing,
+            "current_time": playback_state.current_time,
+            "duration": playback_state.duration,
+            "current_song_id": playback_state.current_song_id,
+            "is_ready": playback_state.is_ready,
+        }
 
-        session_state = get_session_performance_state(session_id)
-        session_state["is_playing"] = playback_state.is_playing
-        session_state["current_time"] = playback_state.current_time
-        session_state["duration"] = playback_state.duration
-        session_state["current_song_id"] = playback_state.current_song_id
-        session_state["is_ready"] = playback_state.is_ready
+
+def hydrate_session_performance_state(session_id: str, persisted: Optional[dict]):
+    """Hydrate in-memory performance state from persisted playback state."""
+    if persisted is not None:
+        get_session_performance_state(session_id).update(persisted)
 
 
 def persist_session_playback_state(
@@ -257,6 +266,12 @@ def record_song_failed(session_id: str) -> bool:
     return turn_moved
 
 
+def _deactivate(session_id: str) -> None:
+    """Deactivate the session and its devices. Blocking."""
+    with get_db_session() as db:
+        deactivate_session(db, session_id)
+
+
 def cleanup_session_performance_state(session_id: str):
     """Clean up performance state for a specific session when it ends."""
     if session_id in session_performance_states:
@@ -275,6 +290,12 @@ class AuthenticatedConnection(NamedTuple):
     # The session member id minted at join - the same one REST sends as X-Device-ID.
     device_id: str
     is_session_owner: bool
+
+
+def _is_member(session_id: str, device_id: str) -> bool:
+    """Whether the device is a live member of the session. Blocking."""
+    with get_db_session() as db:
+        return find_session_member(db, session_id, device_id) is not None
 
 
 async def _authenticate_connection(
@@ -307,15 +328,16 @@ async def _authenticate_connection(
     if not isinstance(device_id, str) or not device_id:
         return None
 
-    with get_db_session() as db:
-        if find_session_member(db, session_id, device_id) is None:
-            return None
+    if not await asyncio.to_thread(_is_member, session_id, device_id):
+        return None
 
     token = message.get("token")
     if not token:
         return AuthenticatedConnection(device_id, False)
 
-    is_session_owner, error = resolve_host_claim(token, session_id)
+    is_session_owner, error = await asyncio.to_thread(
+        resolve_host_claim, token, session_id
+    )
     if error:
         logger.warning("Session %s host claim failed: %s", session_id, error)
         await websocket.send_text(json.dumps({"type": "auth_failed", "reason": error}))
@@ -383,7 +405,9 @@ async def websocket_unified_session_endpoint(
 
     try:
         # Hydrate in-memory state from persisted playback state before greeting client
-        hydrate_session_performance_state_from_db(session_id)
+        persisted = await asyncio.to_thread(load_persisted_playback_state, session_id)
+        hydrate_session_performance_state(session_id, persisted)
+        presence = await build_performer_presence(manager, session_id)
 
         # Send current state to new connection
         session_state = get_session_performance_state(session_id)
@@ -398,7 +422,7 @@ async def websocket_unified_session_endpoint(
                     # Same shape as `presence_updated.performers`, so a stage that
                     # connects mid-song knows whose phone is open without waiting
                     # for someone's phone to change.
-                    "presence": build_performer_presence(manager, session_id),
+                    "presence": presence,
                 }
             )
         )
@@ -439,8 +463,8 @@ async def websocket_unified_session_endpoint(
                     json.dumps(
                         {
                             "type": "presence_acknowledged",
-                            "performer_id": find_linked_performer_id(
-                                session_id, member_device_id
+                            "performer_id": await asyncio.to_thread(
+                                find_linked_performer_id, session_id, member_device_id
                             ),
                         }
                     )
@@ -516,7 +540,8 @@ async def websocket_unified_session_endpoint(
                 if duration is not None:
                     session_state["duration"] = duration
 
-                turn_moved = persist_session_playback_state(
+                turn_moved = await asyncio.to_thread(
+                    persist_session_playback_state,
                     session_id,
                     is_playing=is_playing,
                     current_time=current_time,
@@ -556,20 +581,23 @@ async def websocket_unified_session_endpoint(
                 turn_moved = False
                 if message_type == "playback_play":
                     session_state["is_playing"] = True
-                    turn_moved = persist_session_playback_state(
-                        session_id, is_playing=True
+                    turn_moved = await asyncio.to_thread(
+                        persist_session_playback_state, session_id, is_playing=True
                     )
                 elif message_type == "song_failed":
                     session_state["is_playing"] = False
                     session_state["is_ready"] = False
-                    turn_moved = record_song_failed(session_id)
+                    turn_moved = await asyncio.to_thread(record_song_failed, session_id)
                 elif message_type == "playback_pause":
                     session_state["is_playing"] = False
-                    persist_session_playback_state(session_id, is_playing=False)
+                    await asyncio.to_thread(
+                        persist_session_playback_state, session_id, is_playing=False
+                    )
                 elif message_type == "reset_player_state":
                     session_state["current_time"] = 0
                     session_state["is_playing"] = False
-                    persist_session_playback_state(
+                    await asyncio.to_thread(
+                        persist_session_playback_state,
                         session_id,
                         current_time=0,
                         is_playing=False,
@@ -588,7 +616,8 @@ async def websocket_unified_session_endpoint(
                         "isReady", message_type == "song_ready"
                     )
 
-                    persist_session_playback_state(
+                    await asyncio.to_thread(
+                        persist_session_playback_state,
                         session_id,
                         current_song_id=song_id,
                         duration=duration,
@@ -645,8 +674,7 @@ async def websocket_unified_session_endpoint(
                         # Deactivate rather than delete: the queue, playback state and
                         # roster have to survive a host whose phone simply locked.
                         try:
-                            with get_db_session() as db:
-                                deactivate_session(db, session_id)
+                            await asyncio.to_thread(_deactivate, session_id)
                         except Exception as e:
                             logger.error(
                                 "❌ Failed to deactivate session %s: %s", session_id, e
@@ -681,5 +709,8 @@ async def websocket_unified_session_endpoint(
         # However the socket ended - a clean close or an error out of the loop -
         # it is no longer anyone's open page. A stale "on screen" would hide the
         # stage's prompt for exactly the phone that needs it.
+        # Shielded: the roster read runs in a thread, and a handler cancelled
+        # while it waits (server shutdown, the test client) would otherwise
+        # never tell the room this phone is gone.
         if manager.drop_presence(session_id, ws_connection_id):
-            await broadcast_presence_update(manager, session_id)
+            await asyncio.shield(broadcast_presence_update(manager, session_id))

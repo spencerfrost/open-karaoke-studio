@@ -403,6 +403,12 @@ sequenceDiagram
     end
 ```
 
+Every database step above (membership, the host claim, hydrating, presence) and every
+database write the player messages make runs in a thread (`asyncio.to_thread`), so a slow query
+delays only that one socket, never the room. The blocking helpers return plain data;
+writes to the in-memory state and reads of the connection manager stay on the event loop, which
+owns them.
+
 ### Message catalogue
 
 Client → server ([`websocket_unified_session_endpoint`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/session_specific.py)):

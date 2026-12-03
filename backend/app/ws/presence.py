@@ -11,8 +11,9 @@ carry them; the stage only needs to ask "is this singer's phone open?", and the
 singer is what the queue and turn already name.
 """
 
+import asyncio
 import logging
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from app.db.database import get_db_session
 from app.db.models import SessionPerformer
@@ -27,7 +28,8 @@ def find_linked_performer_id(session_id: str, device_id: str) -> Optional[int]:
 
     None for a device that never gave a name - the stage, usually. Membership
     itself is already settled: the socket proved it with its opening
-    `authenticate` message.
+    `authenticate` message. Blocking: async code runs it with
+    `asyncio.to_thread`.
     """
     with get_db_session() as db:
         return (
@@ -42,24 +44,38 @@ def find_linked_performer_id(session_id: str, device_id: str) -> Optional[int]:
         )
 
 
-def build_performer_presence(
-    manager: SessionConnectionManager, session_id: str
-) -> List[dict]:
-    """Presence for every roster seat that has a phone linked to it.
+def find_linked_devices(session_id: str) -> List[Tuple[int, str]]:
+    """(performer id, device id) for every roster seat with a phone linked.
 
     A seat with no `device_id` (a walk-up the host typed in) is left out: there
     is no phone to ask them to open, so the stage has nothing to prompt.
+    Blocking: async code runs it with `asyncio.to_thread`.
     """
     with get_db_session() as db:
-        linked = (
-            db.query(SessionPerformer.id, SessionPerformer.device_id)
+        return [
+            (performer_id, device_id)
+            for performer_id, device_id in db.query(
+                SessionPerformer.id, SessionPerformer.device_id
+            )
             .filter(
                 SessionPerformer.session_id == session_id,
                 SessionPerformer.device_id.isnot(None),
             )
             .order_by(SessionPerformer.id)
             .all()
-        )
+        ]
+
+
+async def build_performer_presence(
+    manager: SessionConnectionManager, session_id: str
+) -> List[dict]:
+    """Presence for every roster seat that has a phone linked to it.
+
+    The roster comes from the database in a thread; whose phone is open comes
+    from the connection manager, which belongs to the event loop, so it's read
+    here.
+    """
+    linked = await asyncio.to_thread(find_linked_devices, session_id)
 
     performers = []
     for performer_id, device_id in linked:
@@ -80,7 +96,7 @@ async def broadcast_presence_update(
 ) -> None:
     """Tell the whole session whose phones are open."""
     try:
-        performers = build_performer_presence(manager, session_id)
+        performers = await build_performer_presence(manager, session_id)
     except Exception as e:
         logger.error(
             "Failed to build presence for session %s: %s", session_id, e, exc_info=True
