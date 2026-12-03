@@ -20,18 +20,6 @@ from fastapi.routing import APIRoute
 from app.api.dependencies import get_db
 from app.main import app
 
-# Today's offenders, removed as each is fixed. Don't add to it.
-ALLOWED = {
-    "app.api.artists.search_artist_images",
-    "app.api.artists.set_artist_image",
-    "app.api.songs.add_song_from_youtube_route",
-    "app.api.songs.replace_song_upload",
-    "app.api.songs.retry_failed_song",
-    "app.api.songs.validate_upload_replacement",
-    "app.api.youtube.download_youtube",
-}
-
-
 def _uses_db(dependant: Dependant) -> bool:
     return any(d.call is get_db or _uses_db(d) for d in dependant.dependencies)
 
@@ -61,14 +49,8 @@ def _offenders() -> set:
 
 
 def test_no_async_route_or_dependency_uses_the_database():
-    new = _offenders() - ALLOWED
-    assert not new, (
+    offenders = _offenders()
+    assert not offenders, (
         "These run on the event loop and use the database; make them plain "
-        f"`def` (FastAPI runs those in a thread): {sorted(new)}"
+        f"`def` (FastAPI runs those in a thread): {sorted(offenders)}"
     )
-
-
-def test_the_allowlist_only_holds_real_offenders():
-    """A fixed route comes off the list, so it can't quietly regress."""
-    fixed = ALLOWED - _offenders()
-    assert not fixed, f"Fixed - remove from ALLOWED: {sorted(fixed)}"

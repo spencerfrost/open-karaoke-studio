@@ -1,6 +1,7 @@
 import logging
 from datetime import datetime, timezone
 
+from anyio import from_thread
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -83,7 +84,7 @@ async def get_artist_image(artist_id: int):
 
 
 @router.get("/{artist_id}/images/search")
-async def search_artist_images(
+def search_artist_images(
     artist_id: int,
     q: str = Query(...),
     db: Session = Depends(get_db),
@@ -95,12 +96,12 @@ async def search_artist_images(
     if artist is None:
         raise HTTPException(status_code=404, detail="Artist not found")
     service = ArtistImageService(FileService(), SessionLocal)
-    candidates = await service.search_artist_images(q)
+    candidates = from_thread.run(service.search_artist_images, q)
     return {"results": candidates}
 
 
 @router.post("/{artist_id}/image")
-async def set_artist_image(
+def set_artist_image(
     artist_id: int,
     body: SetArtistImageRequest,
     db: Session = Depends(get_db),
@@ -112,7 +113,7 @@ async def set_artist_image(
     if artist is None:
         raise HTTPException(status_code=404, detail="Artist not found")
     service = ArtistImageService(FileService(), SessionLocal)
-    path = await service.set_image_from_url(artist_id, body.url)
+    path = from_thread.run(service.set_image_from_url, artist_id, body.url)
     if path is None:
         raise HTTPException(
             status_code=422, detail="Failed to download image from the provided URL"

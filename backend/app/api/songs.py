@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from typing import List, Optional, cast
 from urllib.parse import unquote
 
+from anyio import from_thread
 from fastapi import (
     APIRouter,
     Body,
@@ -31,7 +32,6 @@ from fastapi import (
     Query,
     UploadFile,
 )
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from sqlalchemy import case, distinct, func, or_, select
 from sqlalchemy.orm import Session
@@ -1081,7 +1081,7 @@ def create_song(
 
 
 @router.post("/from-youtube", response_model=SongFromYouTubeResponse, status_code=202)
-async def add_song_from_youtube_route(
+def add_song_from_youtube_route(
     body: SongFromYouTubeRequest,
     db: Session = Depends(get_db),
     requester: RequesterContext = Depends(require_host_or_session_member),
@@ -1094,8 +1094,7 @@ async def add_song_from_youtube_route(
     adding a duplicate. 409 when a working copy is already there; 429/403 past
     the demo's download quota.
     """
-    added = await run_in_threadpool(
-        add_song_from_youtube,
+    added = add_song_from_youtube(
         db,
         requester,
         video_id=body.video_id,
@@ -1105,7 +1104,7 @@ async def add_song_from_youtube_route(
         duration=body.duration,
         source=body.source,
     )
-    await broadcast_job_created(manager, added.event)
+    from_thread.run(broadcast_job_created, manager, added.event)
     return SongFromYouTubeResponse(
         songId=added.song_id, jobId=added.job_id, restarted=added.restarted
     )
@@ -1872,7 +1871,7 @@ def validate_youtube_replacement(
 
 
 @router.post("/{song_id}/validate-upload-replacement", status_code=200)
-async def validate_upload_replacement(
+def validate_upload_replacement(
     song_id: str,
     audio_file: UploadFile = File(...),
     db: Session = Depends(get_db),
@@ -1897,7 +1896,7 @@ async def validate_upload_replacement(
         # Save to temp location
         temp_dir = Path(tempfile.mkdtemp())
         temp_audio = temp_dir / "validation.mp3"
-        temp_audio.write_bytes(await audio_file.read())
+        temp_audio.write_bytes(audio_file.file.read())
 
         try:
             # Run AcoustID fingerprinting using lookup_candidates (doesn't modify DB)
@@ -1990,7 +1989,7 @@ def replace_song_youtube(
 
 
 @router.post("/{song_id}/retry", status_code=202)
-async def retry_failed_song(
+def retry_failed_song(
     song_id: str,
     db: Session = Depends(get_db),
     requester: RequesterContext = Depends(require_host_or_session_member),
@@ -2028,7 +2027,8 @@ async def retry_failed_song(
     )
     logger.info("retry: queued job %s for failed song %s", job_id, song_id)
 
-    await broadcast_job_created(
+    from_thread.run(
+        broadcast_job_created,
         manager,
         job_created_event(
             job_id=job_id,
@@ -2042,7 +2042,7 @@ async def retry_failed_song(
 
 
 @router.post("/{song_id}/replace-upload", status_code=202)
-async def replace_song_upload(
+def replace_song_upload(
     song_id: str,
     audio_file: UploadFile = File(...),
     engine_type: str = Form(default="three_track"),
@@ -2101,7 +2101,7 @@ async def replace_song_upload(
 
     song_dir = FileService().get_song_directory(song_id)
     dest = song_dir / "original.mp3"
-    dest.write_bytes(await audio_file.read())
+    dest.write_bytes(audio_file.file.read())
 
     job_id = str(uuid.uuid4())
     job = Job(

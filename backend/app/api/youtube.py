@@ -5,6 +5,7 @@ FastAPI router for YouTube search and download endpoints.
 import logging
 from typing import Optional
 
+from anyio import from_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, field_validator
@@ -210,7 +211,7 @@ def preview_youtube(request: Request, video_id: str):
 
 
 @router.post("/download", response_model=YouTubeDownloadResponse, status_code=202)
-async def download_youtube(
+def download_youtube(
     body: YouTubeDownloadRequest,
     request: Request,
     manager: SessionConnectionManager = Depends(get_session_manager),
@@ -240,7 +241,8 @@ async def download_youtube(
             user_id=user_id,
         )
 
-        await broadcast_job_created(
+        from_thread.run(
+            broadcast_job_created,
             manager,
             job_created_event(
                 job_id=job_id,

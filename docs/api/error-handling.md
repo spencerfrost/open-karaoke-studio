@@ -200,7 +200,7 @@ from sqlalchemy.orm import Session
 router = APIRouter(prefix="/api/my-domain", tags=["My Domain"])
 
 @router.post("/", response_model=MyResponseSchema)
-async def create_something(
+def create_something(
     data: MyRequestSchema,
     db: Session = Depends(get_db)
 ):
