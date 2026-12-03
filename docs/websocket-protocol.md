@@ -154,7 +154,7 @@ interface JobData {
 | Type | Description | Payload |
 |------|-------------|---------|
 | `queue_joined` | Joined queue room | `{ room: string }` |
-| `queue_updated` | Queue state changed | `{ current?, upcoming?, items?, trigger? }` |
+| `queue_updated` | Queue state changed. Also the reply to `request_queue_update` | `{ current, upcoming, items, turn }`, the same payload as `GET /api/karaoke-queue` |
 | `pending_queue_updated` | Pending items changed | `{ pending: QueueItem[] }` |
 
 ##### Presence Events

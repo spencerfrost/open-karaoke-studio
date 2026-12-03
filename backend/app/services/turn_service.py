@@ -134,9 +134,7 @@ def serialize_turn(turn: Turn) -> dict:
     """The turn as it goes over REST and the WebSocket.
 
     Carries the item's *id* rather than the item, because the item body is
-    already in `upcoming[0]` of the same payload. A third copy of the song
-    serializer is exactly the drift that `build_queue_state` and
-    `get_current_queue_state` are already known for.
+    already in `upcoming[0]` of the same payload.
     """
     return {
         "kind": turn.kind,

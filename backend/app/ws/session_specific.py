@@ -29,7 +29,7 @@ from .presence import (
     build_performer_presence,
     find_linked_performer_id,
 )
-from .queue import broadcast_queue_update, get_current_queue_state
+from .queue import broadcast_queue_update, load_queue_payload
 
 # Session-based performance state - separate state for each session
 session_performance_states = {}
@@ -613,17 +613,9 @@ async def websocket_unified_session_endpoint(
                 )
 
             elif message_type == "request_queue_update":
-                queue_state = await get_current_queue_state(session_id)
-                await websocket.send_text(
-                    json.dumps(
-                        {
-                            "type": "queue_updated",
-                            "current": queue_state.get("current"),
-                            "upcoming": queue_state.get("upcoming", []),
-                            "items": queue_state.get("items", []),
-                        }
-                    )
-                )
+                payload = await asyncio.to_thread(load_queue_payload, session_id)
+                if payload is not None:
+                    await websocket.send_text(json.dumps(payload))
 
     except WebSocketDisconnect:
         logger.info(

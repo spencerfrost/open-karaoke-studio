@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -221,6 +221,49 @@ def test_queue_rest_state_exposes_current_and_upcoming(test_setup):
         item["id"] != queue_payload["current"]["id"]
         for item in queue_payload["upcoming"]
     )
+
+
+def test_websocket_queue_is_the_rest_queue(test_setup):
+    """Both paths send build_queue_state, so the TV sees one queue."""
+    client, session_factory, song_factory, _ = test_setup
+    session_id = f"session_{uuid.uuid4()}"
+    host_device_id = f"host_{uuid.uuid4()}"
+    session_factory(session_id, host_device_id)
+    song = song_factory()
+    client.post(
+        f"/api/karaoke-queue?session_code={session_id}",
+        json={"singer": "Test Singer", "songId": song.id},
+    )
+    rest = client.get(f"/api/karaoke-queue?session_code={session_id}").json()
+
+    with client.websocket_connect(f"/ws/session/{session_id}") as websocket:
+        _join(websocket, host_device_id)
+        websocket.send_json({"type": "request_queue_update"})
+        message = websocket.receive_json()
+
+    assert message.pop("type") == "queue_updated"
+    assert message == rest
+    assert message["turn"]["kind"] == "queued"
+
+
+def test_a_queue_that_fails_to_build_sends_nothing(test_setup):
+    """One failed query (a pool timeout during a stall) used to send an empty
+    queue to the whole room, blanking the TV and every phone. Now clients keep
+    the last good queue."""
+    client, session_factory, _, _ = test_setup
+    session_id = f"session_{uuid.uuid4()}"
+    host_device_id = f"host_{uuid.uuid4()}"
+    session_factory(session_id, host_device_id)
+
+    with client.websocket_connect(f"/ws/session/{session_id}") as websocket:
+        _join(websocket, host_device_id)
+        with patch(
+            "app.ws.queue.build_queue_state", side_effect=RuntimeError("pool timeout")
+        ):
+            websocket.send_json({"type": "request_queue_update"})
+            # The next reply is to this message, not to the failed request.
+            websocket.send_json({"type": "join_queue_room"})
+            assert websocket.receive_json()["type"] == "queue_joined"
 
 
 def test_playback_state_persists_across_websocket_reconnect(test_setup):

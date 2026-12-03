@@ -415,7 +415,7 @@ Client → server ([`websocket_unified_session_endpoint`](https://github.com/spe
 | `update_player_state {isPlaying, currentTime, duration}` | owner | Updates and persists, relays `performance_state`. The first report past 90% of the song logs it to `performance_history`. |
 | `playback_play` / `playback_pause` / `reset_player_state` / `song_loaded` / `song_ready` / `song_failed` | owner | Updates and persists, relays the same type with `state`. `song_failed` gives the loaded song's turn back, and `playback_play` on a ready song that was given back takes it again; either sends `queue_updated` when the pointer moves. |
 | `join_queue_room` | — | Replies `queue_joined`. The socket is already in the room. This is just a handshake the Stage uses as its cue to ask for the queue. |
-| `request_queue_update` | — | Replies `queue_updated` with `current`/`upcoming`/`items`, without `turn` (see [debt](#two-queue-serializers-and-one-of-them-is-thrown-away)). Every item carries `performerId`. |
+| `request_queue_update` | — | Replies `queue_updated`, the same payload `GET /api/karaoke-queue` returns. Every item carries `performerId`. |
 | `presence {visible, on_controls}` | — | Records whether this socket's page is on screen and on `/controls`, against the device it authenticated as. Replies `presence_acknowledged {performer_id}` (this device's roster seat, or `null`), and broadcasts `presence_updated` if the device's summary changed. Non-boolean fields get `permission_denied {reason: "Malformed presence report"}`. |
 
 Server → client, beyond the replies above:
@@ -452,6 +452,15 @@ sockets held by the worker that handled the REST call.
 
 ## How the queue reaches every screen
 
+There is one queue payload:
+[`build_queue_state`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/queue_state.py),
+returning the models in [schemas/queue.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/schemas/queue.py).
+`GET /api/karaoke-queue` returns it, and
+[`broadcast_queue_update`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/queue.py)
+and the `request_queue_update` reply send it as `queue_updated`. The broadcast builds it in a
+thread, off the event loop. If the build fails, nothing is sent, and every screen keeps the last
+good queue instead of going blank.
+
 ```mermaid
 sequenceDiagram
     participant P as Phone (QueueSingerDialog)
@@ -470,7 +479,7 @@ sequenceDiagram
         Q->>M: roster_updated {name}
         M-->>TV: roster_updated → invalidate ["roster", code]
     end
-    Q->>DB: get_current_queue_state (full payload + turn)
+    Q->>DB: build_queue_state in a thread (ordered + turn)
     Q->>M: queue_updated {current, upcoming, items, turn}
     M-->>TV: queue_updated
     TV->>G: refetch (payload ignored)
@@ -716,19 +725,11 @@ job.
 
 The bugs below were found by reading the code. None has been reproduced in the app.
 
-### Two queue serializers, and one of them is thrown away
+### The broadcast queue is thrown away
 
-`build_queue_state` ([karaoke_queue.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/karaoke_queue.py), REST) and
-`get_current_queue_state` ([ws/queue.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/queue.py), WebSocket) each
-hand-build the same item and song dicts, cover-art fallback included. Ordering was unified into
-`queue_ordering`, and the turn into `serialize_turn`, both because these two had already drifted.
-The item serializer is still duplicated, and `/play`'s response has a third copy of the cover-art
-rule.
-
-The WebSocket copy is also mostly wasted. The only `queue_updated` listener, `Stage.tsx`, ignores
-the payload and refetches over REST. So every mutation computes the full queue and turn once for
-the broadcast, then once more per TV for the refetch. And `request_queue_update`'s reply omits
-`turn`. That's harmless today only because the reply also triggers a refetch.
+The only `queue_updated` listener, `Stage.tsx`, ignores the payload and refetches over REST. So
+every mutation builds the full queue and turn once for the broadcast, then once more per TV for
+the refetch.
 
 ### A doorbell that doesn't ring
 

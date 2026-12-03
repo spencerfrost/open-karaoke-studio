@@ -226,7 +226,8 @@ Response:
 
 ## WebSocket Queue Updates
 
-Queue updates are emitted on `/ws/session/{session_id}` as:
+Queue updates are emitted on `/ws/session/{session_id}` with the same payload as
+`GET /api/karaoke-queue` (abridged here; `turn` is left out):
 
 ```json
 {

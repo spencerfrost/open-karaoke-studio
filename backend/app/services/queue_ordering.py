@@ -1,9 +1,8 @@
 """
 Queue ordering service - the single place play order is computed.
 
-`build_queue_state()` (REST) and `get_current_queue_state()` (WebSocket) both
-call `get_ordered_queue_items` instead of each hand-rolling their own
-`ORDER BY`, since those two had already drifted once.
+The queue payload (`queue_state.build_queue_state`, sent over REST and the
+WebSocket alike) takes its order from `get_ordered_queue_items`.
 
 Rotation mode is a circle of performers and a pointer to whose turn it is.
 This module is the read side of it: who is in the circle, who holds the turn, and the play order that follows.

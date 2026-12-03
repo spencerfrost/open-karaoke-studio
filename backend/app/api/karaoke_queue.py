@@ -22,8 +22,7 @@ from fastapi import (
     Request,
 )
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session, joinedload, subqueryload
-from starlette.concurrency import run_in_threadpool
+from sqlalchemy.orm import Session, joinedload
 
 from app.api.dependencies import (
     RequesterContext,
@@ -40,18 +39,15 @@ from app.db.models import (
     User,
 )
 from app.jobs.song_updates import update_queued_song
+from app.schemas.queue import QueueItemResponse, QueueStateResponse
 from app.services.performance_history_service import record_replaced
-from app.services.queue_ordering import (
-    get_ordered_queue_items,
+from app.services.queue_state import (
+    build_queue_state,
+    queue_item_to_response,
+    song_to_info,
 )
 from app.services.roster_service import resolve_or_create_performer_verbose
-from app.services.turn_service import (
-    compute_turn,
-    forget_turn_undo,
-    give_back_turn,
-    record_play,
-    serialize_turn,
-)
+from app.services.turn_service import forget_turn_undo, give_back_turn, record_play
 from app.ws.connection_manager import SessionConnectionManager
 from app.ws.queue import broadcast_queue_update, broadcast_roster_update
 
@@ -67,33 +63,6 @@ def get_session_manager(request: Request) -> SessionConnectionManager:
 # ============================================================================
 # Pydantic Models
 # ============================================================================
-
-
-class SongInfo(BaseModel):
-    """Song information for queue items"""
-
-    id: str
-    title: str
-    artist: str
-    album: Optional[str] = None
-    duration: Optional[float] = None
-    coverArt: Optional[str] = None
-    syncedLyrics: Optional[str] = None
-    plainLyrics: Optional[str] = None
-
-
-class QueueItemResponse(BaseModel):
-    """Response model for a queue item"""
-
-    id: int
-    songId: str
-    singer: str
-    # The roster seat this song belongs to. Null only for rows that predate the
-    # roster and never had one backfilled.
-    performerId: Optional[int] = None
-    position: int
-    addedAt: Optional[str] = None
-    song: SongInfo
 
 
 class QueueAddRequest(BaseModel):
@@ -121,37 +90,6 @@ class QueuePlayResponse(BaseModel):
     syncedLyrics: Optional[str] = None
     plainLyrics: Optional[str] = None
     singer: str
-
-
-class TurnPerformer(BaseModel):
-    """A performer as the turn payload names them."""
-
-    id: int
-    name: str
-
-
-class TurnResponse(BaseModel):
-    """Whose turn it is, as the handoff screen renders it.
-
-    `itemId` points into `upcoming` rather than repeating the item: the body is
-    already in the same payload, and a third copy of the song serializer is the
-    drift this unit exists to avoid.
-    """
-
-    kind: str
-    performerId: Optional[int] = None
-    performerName: Optional[str] = None
-    itemId: Optional[int] = None
-    circle: List[TurnPerformer] = Field(default_factory=list)
-
-
-class QueueStateResponse(BaseModel):
-    """Response model for explicit queue state."""
-
-    current: Optional[QueueItemResponse] = None
-    upcoming: List[QueueItemResponse]
-    items: List[QueueItemResponse]
-    turn: TurnResponse
 
 
 # ============================================================================
@@ -207,42 +145,6 @@ def require_session_owner(
 # ============================================================================
 
 
-def song_to_info(song: DbSong) -> SongInfo:
-    """Convert database song to SongInfo"""
-    if song.album_id and song.album_rel and song.album_rel.cover_path:
-        cover_art = f"/api/albums/{song.album_id}/cover"
-    elif song.thumbnail_path:
-        cover_art = f"/api/songs/{song.id}/thumbnail"
-    else:
-        cover_art = None
-    return SongInfo(
-        id=song.id,
-        title=song.title,
-        artist=song.artist,
-        album=song.album,
-        duration=song.duration,
-        coverArt=cover_art,
-        syncedLyrics=song.synced_lyrics,
-        plainLyrics=song.plain_lyrics,
-    )
-
-
-def queue_item_to_response(
-    item: KaraokeQueueItem,
-    position_override: Optional[int] = None,
-) -> QueueItemResponse:
-    """Convert queue item to response model"""
-    return QueueItemResponse(
-        id=item.id,
-        songId=item.song_id,
-        singer=item.singer_name,
-        performerId=item.performer_id,
-        position=position_override if position_override is not None else item.position,
-        addedAt=item.created_at.isoformat() if item.created_at else None,
-        song=song_to_info(item.song),
-    )
-
-
 def get_or_create_playback_state(
     db: Session,
     session_code: str,
@@ -278,51 +180,6 @@ def reindex_upcoming_positions(
 
     for idx, queue_item in enumerate(query.all(), start=1):
         queue_item.position = idx
-
-
-def build_queue_state(db: Session, session_code: str) -> QueueStateResponse:
-    """Build explicit queue state (current + upcoming)."""
-    playback_state = (
-        db.query(SessionPlaybackState)
-        .filter(SessionPlaybackState.session_id == session_code)
-        .first()
-    )
-
-    queue_items = get_ordered_queue_items(db, session_code)
-
-    queue_items_by_id = {item.id: item for item in queue_items}
-
-    current_item: Optional[KaraokeQueueItem] = None
-    if playback_state and playback_state.current_queue_item_id:
-        candidate = queue_items_by_id.get(playback_state.current_queue_item_id)
-        if candidate and candidate.song:
-            current_item = candidate
-
-    upcoming_items = [
-        item
-        for item in queue_items
-        if item.song and (current_item is None or item.id != current_item.id)
-    ]
-
-    upcoming_responses = [
-        queue_item_to_response(item, position_override=idx)
-        for idx, item in enumerate(upcoming_items, start=1)
-    ]
-    current_response = (
-        queue_item_to_response(current_item, position_override=0)
-        if current_item
-        else None
-    )
-
-    items = [current_response] if current_response else []
-    items.extend(upcoming_responses)
-
-    return QueueStateResponse(
-        current=current_response,
-        upcoming=upcoming_responses,
-        items=items,
-        turn=TurnResponse(**serialize_turn(compute_turn(db, session_code))),
-    )
 
 
 # ============================================================================
@@ -647,25 +504,7 @@ async def play_queue_item(
     await broadcast_queue_update(manager, session_code)
 
     return QueuePlayResponse(
-        id=item.song.id,
-        title=item.song.title,
-        artist=item.song.artist,
-        album=item.song.album,
-        duration=item.song.duration,
-        coverArt=(
-            f"/api/albums/{item.song.album_id}/cover"
-            if item.song.album_id
-            and item.song.album_rel
-            and item.song.album_rel.cover_path
-            else (
-                f"/api/songs/{item.song.id}/thumbnail"
-                if item.song.thumbnail_path
-                else None
-            )
-        ),
-        syncedLyrics=item.song.synced_lyrics,
-        plainLyrics=item.song.plain_lyrics,
-        singer=item.singer_name,
+        **song_to_info(item.song).model_dump(), singer=item.singer_name
     )
 
 
