@@ -120,6 +120,12 @@ export const PerformerSongDrawer: React.FC<PerformerSongDrawerProps> = ({
                 <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2">
                   Lyrics
                 </h4>
+                {song.lyricsFromTranscript && (
+                  <p className="mb-2 text-sm text-warning-strong">
+                    These lyrics were written by AI from the recording, so some
+                    words may be wrong.
+                  </p>
+                )}
                 <LyricsPreview
                   plainLyrics={song.plainLyrics}
                   syncedLyrics={song.syncedLyrics}

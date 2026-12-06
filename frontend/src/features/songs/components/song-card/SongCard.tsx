@@ -16,7 +16,6 @@ import { SongCardProps } from "./SongCard.types";
 
 export const SongCard: React.FC<SongCardProps> = ({
   song,
-  variant = "detailed",
   actions = ["queue", "details"],
   sessionId,
   showArtist = true,
@@ -61,7 +60,6 @@ export const SongCard: React.FC<SongCardProps> = ({
           <SongArtwork
             song={song}
             artworkUrl={artworkUrl}
-            showSyncedBadge={variant === "detailed"}
             showAmbiguousBadge={
               isStageDevice && song.acoustidFingerprintStatus === "ambiguous"
             }

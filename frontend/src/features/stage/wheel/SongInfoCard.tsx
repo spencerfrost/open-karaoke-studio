@@ -47,9 +47,13 @@ interface SongInfoCardProps {
   onPick: () => void;
 }
 
-const LYRICS_TAG: Record<LyricsKind, [string, TagTone]> = {
-  "word-synced": ["Word-synced", "normal"],
-  synced: ["Synced", "normal"],
+/**
+ * Synced lyrics are the norm, so only songs that fall short get a tag: words
+ * that don't follow along, or no words at all.
+ */
+const LYRICS_TAG: Record<LyricsKind, [string, TagTone] | null> = {
+  "word-synced": null,
+  synced: null,
   plain: ["Plain lyrics", "quiet"],
   none: ["No lyrics", "quiet"],
 };
@@ -97,7 +101,7 @@ const SongInfoCard: React.FC<SongInfoCardProps> = ({
   const year = songYear(song);
   if (year) facts.push(["Year", String(year)]);
 
-  const [lyricsLabel, lyricsTone] = LYRICS_TAG[lyricsKind(song)];
+  const lyricsTag = LYRICS_TAG[lyricsKind(song)];
 
   return (
     <motion.aside
@@ -191,7 +195,7 @@ const SongInfoCard: React.FC<SongInfoCardProps> = ({
         )}
 
         <div className="mt-4 flex flex-wrap gap-2">
-          <Tag tone={lyricsTone}>{lyricsLabel}</Tag>
+          {lyricsTag && <Tag tone={lyricsTag[1]}>{lyricsTag[0]}</Tag>}
           {song.lyricsFromTranscript && <Tag tone="warn">Lyrics by AI</Tag>}
           {song.explicit && <Tag tone="warn">Explicit</Tag>}
           {song.status !== "processed" && <Tag tone="quiet">Processing</Tag>}

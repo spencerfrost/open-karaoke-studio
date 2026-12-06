@@ -11,9 +11,17 @@ import { SongPreviewOverlay } from "./SongPreviewOverlay";
 import { PreviewToggleButton } from "./PreviewToggleButton";
 import { swatchTile } from "@/lib/swatch";
 
-const SyncedLyricsBadge: React.FC = () => (
-  <Badge className="absolute top-2 right-2 z-10" variant="accent">
-    Synced
+/**
+ * Most songs have good synced lyrics, so the card only flags the ones that
+ * don't: AI-transcribed lyrics are worth knowing about before you sing.
+ */
+const AiLyricsBadge: React.FC = () => (
+  <Badge
+    className="absolute top-2 right-2 z-10 bg-warning/20 text-warning-strong border border-warning/40 backdrop-blur-sm"
+    variant="outline"
+    title="These lyrics were written by AI from the recording, so some words may be wrong."
+  >
+    Lyrics by AI
   </Badge>
 );
 
@@ -41,7 +49,6 @@ const AmbiguousMatchBadge: React.FC = () => {
 export const SongArtwork: React.FC<SongArtworkProps> = ({
   song,
   artworkUrl,
-  showSyncedBadge = true,
   showAmbiguousBadge = false,
   onPlay,
   showPlayButton = true,
@@ -74,7 +81,7 @@ export const SongArtwork: React.FC<SongArtworkProps> = ({
       onClick={handleClick}
       {...preview.hoverHandlers}
     >
-      {showSyncedBadge && song.syncedLyrics && <SyncedLyricsBadge />}
+      {song.lyricsFromTranscript && <AiLyricsBadge />}
 
       {/* Yields the top-left slot to the preview chip, which sits in the same spot. */}
       {showAmbiguousBadge && !isBlockingProcessing && !previewChromeVisible && (

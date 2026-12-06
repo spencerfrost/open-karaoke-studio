@@ -39,7 +39,6 @@ export const PerformerSongCard: React.FC<SongCardProps> = ({
             <SongArtwork
               song={song}
               artworkUrl={artworkUrl}
-              showSyncedBadge={true}
               onPlay={handleArtworkClick}
               showPlayButton={false}
               showPreviewButton
