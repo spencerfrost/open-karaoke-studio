@@ -81,6 +81,7 @@ docs/dist/
 docs/.env.local
 docs/.env.*.local
 docs/plans/
+docs/discussions/
 
 # Claude Code / worktrees
 .claude/

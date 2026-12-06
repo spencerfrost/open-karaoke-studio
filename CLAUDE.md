@@ -57,3 +57,6 @@ The docs are a VitePress site in `docs/` (`cd docs && pnpm run build`).
 - **[docs/api/](docs/api/)**, **[docs/websocket-protocol.md](docs/websocket-protocol.md)** — Endpoint and message reference
 - **[docs/tech-debt.md](docs/tech-debt.md)** · **[docs/roadmap.md](docs/roadmap.md)**
 - **[docs/plans/](docs/plans/)** — Working plans, local only (gitignored, not published)
+- **[docs/discussions/](docs/discussions/)** — Ongoing discussions, local only. Ideas and findings, not decisions: only what a doc says Spencer decided is decided
+
+Plans and discussions are context, not rules. Many plans were written by earlier agents and never reviewed by Spencer. Read the code for how things work now, think from the goal, and treat a plan's rule or order of work as a suggestion unless Spencer agreed to it. New ideas and open questions go in a discussion doc, not a plan; a plan is written only when Spencer asks for one.

@@ -8,7 +8,7 @@ export default withMermaid(defineConfig({
   lang: 'en-US',
 
   // Internal working docs — keep in the repo, out of the published site
-  srcExclude: ['plans/**', 'superpowers/**', 'research/**'],
+  srcExclude: ['plans/**', 'discussions/**', 'superpowers/**', 'research/**'],
 
   // The guide links to the local dev servers
   ignoreDeadLinks: 'localhostLinks',
