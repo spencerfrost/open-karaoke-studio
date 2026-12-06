@@ -93,6 +93,8 @@ def enqueue_song_alignment(
                 "include_remote": include_remote,
                 "source": source,
                 "language": language,
+                # A library run has nobody listening to what it swaps in.
+                **({"keep_working": True} if background and include_remote else {}),
             },
             queue=LYRICS_BACKFILL_QUEUE if background else LYRICS_QUEUE,
             task_id=task_id,
@@ -129,6 +131,37 @@ def realign_hand_picked_lyrics(song) -> Optional[dict]:
     if not FileService().get_vocals_path(song.id, ".mp3").exists():
         return None
     return enqueue_song_alignment(song, include_remote=False)
+
+
+def queue_lyrics_shift_check(song_id: str) -> None:
+    """Queue the whole-song shift check, behind every song waiting for lyrics.
+
+    Never raises: the song's lyrics are already stored.
+    """
+    try:
+        celery.send_task(
+            "check_song_lyrics_shift", args=[song_id], queue=LYRICS_BACKFILL_QUEUE
+        )
+    except Exception:
+        logger.warning(
+            "Couldn't queue the lyrics shift check for song %s", song_id, exc_info=True
+        )
+
+
+def someone_is_waiting_for_lyrics() -> bool:
+    """Whether a run is waiting on the `lyrics` queue (not the backfill one)."""
+    try:
+        with celery.connection_or_acquire() as connection:
+            # The Redis transport keeps a queue as a list under its name.
+            return connection.default_channel.client.llen(LYRICS_QUEUE) > 0
+    except Exception:
+        logger.warning("Couldn't read the lyrics queue", exc_info=True)
+        return False
+
+
+def alignment_is_in_flight(song_id: str) -> bool:
+    job = JobRepository().get_by_id(_get_lyrics_job_id(song_id))
+    return job is not None and job.status in _IN_FLIGHT_STATUSES
 
 
 def alignment_is_still_wanted(song_id: str, task_id: Optional[str]) -> bool:
@@ -260,3 +293,18 @@ def release_gpu_memory(reason: str = "requested") -> bool:
     from app.services.gpu_idle_cleanup import release_gpu_memory_now
 
     return release_gpu_memory_now(reason)
+
+
+def search_lyrics_again(song_id: str) -> None:
+    """Search for the song's lyrics again after its title or artist changed.
+
+    The title-search sources are asked under the new names and their old
+    results dropped (unless one is on screen); a song that isn't hand-picked
+    and has vocals is then timed again, so a better option can take over.
+    """
+    try:
+        celery.send_task("refresh_song_lyrics_options", args=[song_id])
+    except Exception:
+        logger.warning(
+            "Couldn't queue a new lyrics search for song %s", song_id, exc_info=True
+        )

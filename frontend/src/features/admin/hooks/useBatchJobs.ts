@@ -20,6 +20,7 @@ export type RunMode =
   | "missing"
   | "repair"
   | "retime"
+  | "options"
   | "retry"
   | "all"
   | "preview"

@@ -7,6 +7,7 @@ import logging
 from datetime import datetime, timezone
 from typing import List, Literal, Optional, cast
 
+from anyio import from_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -42,9 +43,17 @@ from app.services.lyrics_line_fix_service import (
 )
 from app.services.lyrics_line_fixes import fixes_shown
 from app.services.lyrics_offset import analyze_global_offset, shift_lrc_timestamps
+from app.services.lyrics_option_service import (
+    OptionNotUsable,
+    capture_current_option,
+    list_options,
+    next_option_id,
+    use_option,
+)
 from app.services.lyrics_origin import mark_lyrics_not_transcript
 from app.services.lyrics_service import LyricsService
 from app.services.syncedlyrics_service import SyncedLyricsService
+from app.ws.lyrics import broadcast_lyrics_changed
 
 logger = logging.getLogger(__name__)
 
@@ -249,6 +258,9 @@ def update_song_lyrics(
     # A person chose these lyrics: automatic runs now only time them.
     song.lyrics_hand_picked_at = datetime.now(timezone.utc)
     mark_lyrics_not_transcript(song)
+    db.commit()
+    # Kept among the song's lyrics options, so switching away and back finds it.
+    capture_current_option(db, song)
     db.commit()
     realign_hand_picked_lyrics(song)
     return {"plainLyrics": song.plain_lyrics, "syncedLyrics": song.synced_lyrics}
@@ -956,3 +968,97 @@ def batch_align_status(
         "repair": len(needs_repair),
         "repairReasons": count_reasons(needs_repair),
     }
+
+
+# --- lyrics options -------------------------------------------------------
+
+
+class UseLyricsOptionRequest(BaseModel):
+    # Which timing of the option: as found, or with the whole-song shift. Left
+    # out: shifted when it has a shift.
+    timing: Optional[Literal["found", "shifted"]] = None
+    # Where the pick was made: "panel_words", "panel_timing", "dropdown",
+    # "next", "undo".
+    via: Literal["panel_words", "panel_timing", "dropdown", "next", "undo"] = "dropdown"
+
+
+def _song_or_404(song_id: str, db: Session) -> DbSong:
+    song = SongRepository(db).fetch(song_id)
+    if not song:
+        raise HTTPException(status_code=404, detail=f"Song not found: {song_id}")
+    return song
+
+
+def _tell_session(request: Request, requester: RequesterContext, song_id: str) -> None:
+    if not requester.session_id:
+        return
+    manager = getattr(request.app.state, "session_manager", None)
+    from_thread.run(broadcast_lyrics_changed, manager, requester.session_id, song_id)
+
+
+@router.get("/songs/{song_id}/options", response_model=List[dict])
+def list_song_lyrics_options(
+    song_id: str,
+    db: Session = Depends(get_db),
+    _requester: RequesterContext = Depends(require_host_or_session_member),
+):
+    """Every copy of the song's lyrics that could go on screen, most confident first."""
+    return list_options(db, _song_or_404(song_id, db))
+
+
+@router.post("/songs/{song_id}/options/{option_id}/use", response_model=dict)
+def use_song_lyrics_option(
+    song_id: str,
+    option_id: int,
+    request: Request,
+    body: UseLyricsOptionRequest = UseLyricsOptionRequest(),
+    db: Session = Depends(get_db),
+    requester: RequesterContext = Depends(require_host_or_session_member),
+):
+    """Put one of the song's lyrics options on screen, saved for the song.
+
+    One already timed shows at once; one that isn't shows as it is and is
+    timed in the background (`timingQueued`). `previousOptionId` is for undo.
+    """
+    song = _song_or_404(song_id, db)
+    try:
+        result = use_option(
+            db,
+            song,
+            option_id,
+            timing=body.timing,
+            via=body.via,
+            user_id=requester.user.id if requester.user else None,
+            session_id=requester.session_id,
+        )
+    except OptionNotUsable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _tell_session(request, requester, song_id)
+    return result
+
+
+@router.post("/songs/{song_id}/options/next", response_model=dict)
+def use_next_song_lyrics_option(
+    song_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    requester: RequesterContext = Depends(require_host_or_session_member),
+):
+    """Switch to the next lyrics option by confidence; `{"none": true}` if there's no other."""
+    song = _song_or_404(song_id, db)
+    option_id = next_option_id(db, song)
+    if option_id is None:
+        return {"none": True}
+    try:
+        result = use_option(
+            db,
+            song,
+            option_id,
+            via="next",
+            user_id=requester.user.id if requester.user else None,
+            session_id=requester.session_id,
+        )
+    except OptionNotUsable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _tell_session(request, requester, song_id)
+    return result

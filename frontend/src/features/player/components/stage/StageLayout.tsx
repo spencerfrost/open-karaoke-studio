@@ -18,6 +18,7 @@
 
 import React, { useCallback, useEffect } from "react";
 import { ControlsStrip } from "@/features/performance/controls";
+import LyricsOptionsPanel from "@/features/lyrics/components/LyricsOptionsPanel";
 import { useOpenSongSelect } from "@/hooks/useOpenSongSelect";
 import { useKaraokePlayerStore } from "@/stores/useKaraokePlayerStore";
 import { useLineFixStore } from "@/stores/useLineFixStore";
@@ -156,6 +157,9 @@ const StageLayout: React.FC<StageLayoutProps> = ({
             singer={current?.songId === songId ? current.singer : undefined}
             chromeCollapsed={collapsed}
           />
+          {/* Every copy of the lyrics side by side, over the playing song:
+            opened from the rail's Wrong words / Out of sync, or from a phone. */}
+          <LyricsOptionsPanel songId={songId} />
           {/* Fading alone would leave the lyrics stopping where the transport
             used to be. The 1fr -> 0fr row animates the height out too. */}
           <div

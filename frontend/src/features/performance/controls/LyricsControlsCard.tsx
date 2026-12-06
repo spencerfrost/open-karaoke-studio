@@ -1,6 +1,6 @@
 /**
- * LyricsControlsCard - search, timing offset, size and reporting bad lyrics,
- * in priority order, on the stage rail.
+ * LyricsControlsCard - search, timing offset, size and fixing bad lyrics
+ * (other versions, other timings), in priority order, on the stage rail.
  *
  * Named to avoid colliding with the library's LyricsCard. Saving goes through
  * useLyricsFixes, which the phone's More sheet calls too.
@@ -12,9 +12,10 @@ import { Button } from "@/components/ui/button";
 import LyricsFetchDialog from "@/features/lyrics/components/LyricsFetchDialog";
 import PasteLyricsDialog from "@/features/lyrics/components/PasteLyricsDialog";
 import { cn } from "@/lib/utils";
+import { useLyricsOptionsPanelStore } from "@/stores/useLyricsOptionsPanelStore";
 import { useLyricsFixes } from "../hooks/useLyricsFixes";
 import LyricsOffsetRow from "./LyricsOffsetRow";
-import LyricsReportRow from "./LyricsReportRow";
+import LyricsOptionsRow from "./LyricsOptionsRow";
 import LyricsSizeRow from "./LyricsSizeRow";
 import { cardClass, cardIconClass, cardLabelClass } from "./cardStyles";
 
@@ -27,6 +28,7 @@ const LyricsControlsCard: React.FC<LyricsControlsCardProps> = ({
 }) => {
   const fixes = useLyricsFixes();
   const { song, songForDialog } = fixes;
+  const openPanel = useLyricsOptionsPanelStore((s) => s.openPanel);
 
   const [isLyricsDialogOpen, setIsLyricsDialogOpen] = useState(false);
   const [isPasteLyricsDialogOpen, setIsPasteLyricsDialogOpen] = useState(false);
@@ -67,11 +69,7 @@ const LyricsControlsCard: React.FC<LyricsControlsCardProps> = ({
       />
       <LyricsSizeRow />
       {fixes.hasLyrics && (
-        <LyricsReportRow
-          reported={fixes.reported}
-          disabled={!fixes.songId || fixes.isReporting}
-          onReport={fixes.report}
-        />
+        <LyricsOptionsRow songId={fixes.songId} onOpen={openPanel} />
       )}
 
       {songForDialog && (

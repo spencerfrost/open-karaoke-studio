@@ -10,11 +10,13 @@ import { useApplyTheme } from "./hooks/useApplyTheme";
 import { useKeepSignedIn } from "./hooks/useKeepSignedIn";
 import { ConnectionNotice } from "./components/ConnectionNotice";
 import { PhonePresence } from "./features/session";
+import { useLyricsSessionSync } from "./features/lyrics/hooks/useLyricsSessionSync";
 
 const App: React.FC = () => {
   useJobsSync(); // Sync jobs to processing indicators store
   useApplyTheme();
   useKeepSignedIn();
+  useLyricsSessionSync(); // Lyrics picked on another device show here too
 
   return (
     <>

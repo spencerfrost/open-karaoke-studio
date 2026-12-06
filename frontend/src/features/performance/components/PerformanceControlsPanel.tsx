@@ -27,6 +27,7 @@ import { formatTime } from "@/utils/formatters";
 import { useBackingTrackAvailable } from "../hooks/useBackingTrackAvailable";
 import { usePerformanceControlsLogic } from "../hooks/usePerformanceControlsLogic";
 import PhoneFader from "./phone/PhoneFader";
+import PhoneLyricsOptions from "./phone/PhoneLyricsOptions";
 import PhoneLyricsTiming from "./phone/PhoneLyricsTiming";
 import PhoneMoreSheet from "./phone/PhoneMoreSheet";
 import PhoneTopBar from "./phone/PhoneTopBar";
@@ -105,6 +106,7 @@ const PerformanceControlsPanel: React.FC = () => {
       </div>
 
       <PhoneLyricsTiming />
+      <PhoneLyricsOptions />
       <PhoneProgress />
 
       <div className="grid shrink-0 grid-cols-3 items-center justify-items-center">

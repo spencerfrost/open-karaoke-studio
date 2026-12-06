@@ -243,6 +243,24 @@ and `StageAmbientBar` (a waveform and a thin progress line) appears along the bo
   [sessions-realtime.md](sessions-realtime.md)). It folds away with the label when the rails
   collapse, and only shows with a fine pointer (`pointer-fine:`), so never on the TV.
 
+### Switching lyrics
+
+The rail's lyrics card has **Wrong words · Out of sync · Next lyrics** and a list of every copy
+of the song's lyrics
+([LyricsOptionsRow](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/performance/controls/LyricsOptionsRow.tsx)).
+The first two open
+[LyricsOptionsPanel](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/components/LyricsOptionsPanel.tsx),
+mounted by `StageLayout` over the playing song (nothing pauses). Its open state is
+[`useLyricsOptionsPanelStore`](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/useLyricsOptionsPanelStore.ts),
+set by the rail or by a phone's `lyrics_options_opened`
+([useLyricsSessionSync](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/hooks/useLyricsSessionSync.ts),
+mounted app-wide, which also reloads a song's lyrics on `lyrics_changed`). Columns light their
+lines with `getActiveLineIndex` at the playback time plus the offset, re-rendering four times a
+second; they don't use `KaraokeLyricsRenderer`, whose instances would fight over
+`useLineFixStore`. Switching (with an Undo toast) is
+[useLyricsOptionActions](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/hooks/useLyricsOptionActions.ts).
+The backend side is in [lyrics-system.md](lyrics-system.md#switching-lyrics-on-the-stage).
+
 ### Fixing lines
 
 A host can fix wrong lines on the TV while they play (the lyrics side is in
@@ -297,7 +315,7 @@ so two screens never handle one press.
 | Action | Default keys | Performance | Song select | Confirm | Handoff | Search |
 |---|---|---|---|---|---|---|
 | Up / Down | ↑ ↓ | vocal volume ±10% | move (own hold-to-accelerate, up to 36 rows/s) | singer | | |
-| Left / Right | ← → | lyrics offset ±100 ms | turn the wheel | "Sing it now" / "Add to queue" | | |
+| Left / Right | ← → | lyrics offset ±0.5 s | turn the wheel | "Sing it now" / "Add to queue" | | |
 | OK | Enter, Numpad Enter | play / pause | pick | do it | play their song, or the songbook | |
 | Back | Escape, Backspace | | back | back | songbook ("Never mind" while adding a performer) | close search |
 | Play / pause | Space | play / pause | | | | |
@@ -618,9 +636,10 @@ flowchart TB
     Panel --> Top["PhoneTopBar<br/><i>song · singer · Close</i>"]
     Panel --> Faders["PhoneFader × 2<br/><i>Original singer · Backup singers<br/>all the leftover height</i>"]
     Panel --> Timing["PhoneLyricsTiming<br/><i>drag the number, or Earlier / Later</i>"]
+    Panel --> Options["PhoneLyricsOptions<br/><i>Wrong words · Out of sync (open the panel on the TV)<br/>Next lyrics · the list</i>"]
     Panel --> Prog["PhoneProgress<br/><i>display only</i>"]
     Panel --> Btns["Restart · play/pause · More"]
-    Btns --> More["PhoneMoreSheet<br/><i>keep the offset · find or paste lyrics ·<br/>report · lyrics size · music volume</i>"]
+    Btns --> More["PhoneMoreSheet<br/><i>keep the offset · find or paste lyrics ·<br/>lyrics size · music volume</i>"]
 ```
 
 - **Two faders take the leftover height.** Each has its mute beside the level. On a two-track
@@ -636,6 +655,10 @@ flowchart TB
 - **Progress is display only**, so a stray touch can't jump the song for the whole room.
 - **Nothing appears or disappears during a song**, so the layout never shifts under a thumb. On a
   phone too short for everything, the page scrolls from anywhere outside the fader cards.
+- **Lyrics options** ([PhoneLyricsOptions](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/performance/components/phone/PhoneLyricsOptions.tsx)):
+  Wrong words and Out of sync send `open_lyrics_options`, so the comparison panel opens on the
+  TV, where its columns are big enough to read against the singing, for whoever has the mouse.
+  Next lyrics and the list switch straight from the phone. Shown only while the song has lyrics.
 - Lyrics saves and reports go through [useLyricsFixes](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/performance/hooks/useLyricsFixes.ts),
   the same hook the TV's rail uses.
 

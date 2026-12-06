@@ -65,6 +65,11 @@ class DbSong(Base):
     lyrics_from_transcript = Column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    # The lyrics option on screen (song_lyrics_options.id); the lyrics
+    # columns above hold its text and timing. None for songs whose options
+    # haven't been found yet. No foreign key: the options table already
+    # points here, and a stale id just means "none of the options".
+    lyrics_option_id = Column(Integer, nullable=True)
 
     # Explicit lyrics, from the album lookup; None when it couldn't tell
     explicit = Column(Boolean, nullable=True)
@@ -203,6 +208,7 @@ class DbSong(Base):
             # Lyrics
             "lyricsHandPicked": self.lyrics_hand_picked_at is not None,
             "lyricsFromTranscript": bool(self.lyrics_from_transcript),
+            "lyricsOptionId": self.lyrics_option_id,
             "plainLyrics": self.plain_lyrics,
             "syncedLyrics": self.synced_lyrics,
             "wordSyncedLyrics": self.word_synced_lyrics,

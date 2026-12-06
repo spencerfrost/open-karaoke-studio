@@ -1196,10 +1196,11 @@ def update_song(
         # A person changing the title or artist confirms them, so AcoustID
         # leaves them alone. The recording linked under the old names no
         # longer describes the song, and the edit settles any review.
-        if any(
+        names_changed = any(
             key in update_fields and update_fields[key] != getattr(db_song, key)
             for key in ("title", "artist")
-        ):
+        )
+        if names_changed:
             update_fields.update(
                 metadata_confirmed_at=datetime.now(timezone.utc),
                 musicbrainz_recording_id=None,
@@ -1303,8 +1304,18 @@ def update_song(
             db.commit()
             if lyrics_text_saved:
                 from app.jobs.lyrics_dispatch import realign_hand_picked_lyrics
+                from app.services.lyrics_option_service import capture_current_option
 
+                # Kept among the song's lyrics options.
+                capture_current_option(db, db_song)
+                db.commit()
                 realign_hand_picked_lyrics(db_song)
+
+        # Lyrics searched under the old names may be another song's.
+        if names_changed or (credits_given is not None and artist_text_changed):
+            from app.jobs.lyrics_dispatch import search_lyrics_again
+
+            search_lyrics_again(song_id)
 
         # Re-fetch to get updated relationships
         db_song = repo.fetch(song_id)
@@ -1716,6 +1727,11 @@ def _apply_picked_recording(
     celery.send_task(
         "enrich_song_artist_credits", args=[song_id], kwargs={"picked": True}
     )
+
+    # Lyrics searched under the old names may be another song's.
+    from app.jobs.lyrics_dispatch import search_lyrics_again
+
+    search_lyrics_again(song_id)
 
 
 @router.post("/{song_id}/skip-fingerprint", status_code=200)

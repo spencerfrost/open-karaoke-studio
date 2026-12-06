@@ -635,6 +635,36 @@ async def websocket_unified_session_endpoint(
                 if turn_moved:
                     await broadcast_queue_update(manager, session_id)
 
+            # === LYRICS OPTIONS PANEL ===
+            # Any member (the singer's phone, the host) can open the panel on
+            # the TV, for whoever has the mouse there. Nothing is stored: it's
+            # a nudge, not session state.
+            elif message_type == "open_lyrics_options":
+                mode = message.get("mode")
+                if mode not in ("words", "timing"):
+                    await websocket.send_text(
+                        json.dumps(
+                            {
+                                "type": "permission_denied",
+                                "action": message_type,
+                                "reason": f"Not a lyrics options mode: {mode}",
+                            }
+                        )
+                    )
+                    continue
+                await manager.broadcast_to_room(
+                    session_room,
+                    {"type": "lyrics_options_opened", "mode": mode},
+                    exclude=websocket,
+                )
+
+            elif message_type == "close_lyrics_options":
+                await manager.broadcast_to_room(
+                    session_room,
+                    {"type": "lyrics_options_closed"},
+                    exclude=websocket,
+                )
+
             # === QUEUE MANAGEMENT MESSAGES ===
             elif message_type == "join_queue_room":
                 await websocket.send_text(

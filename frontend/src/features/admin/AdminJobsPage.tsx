@@ -36,6 +36,7 @@ const MODE_LABEL: Record<RunMode, string> = {
   missing: "missing",
   repair: "needing repair",
   retime: "with lyrics, keeping their lyrics",
+  options: "never searched for lyrics options, newest first",
   retry: "not yet matched",
   all: "all",
   preview: "preview",
@@ -99,6 +100,7 @@ function describeRun(run: BatchRun, unit: JobInfo["unit"]): string {
   if (run.mode === "all") parts.push("re-ran all");
   if (run.mode === "repair") parts.push("ones needing repair");
   if (run.mode === "retime") parts.push("re-timed all, lyrics kept");
+  if (run.mode === "options") parts.push("found lyrics options, newest first");
   if (run.mode === "retry") parts.push("retried ones not yet matched");
   if (run.mode === "preview") parts.push("preview");
   if (run.mode === "apply") parts.push("applied");
@@ -119,13 +121,15 @@ const RunButton: React.FC<{
       ? "Re-run all"
       : mode === "retime"
         ? "Re-time all, keep lyrics"
-        : mode === "preview"
-          ? "Preview"
-          : mode === "apply"
-            ? job.kind === "lrc_offset"
-              ? `Apply ${countOf(count, ["shift", "shifts"])}`
-              : "Apply"
-            : `Run on ${count.toLocaleString()} ${MODE_LABEL[mode]}`;
+        : mode === "options"
+          ? `Find lyrics options for ${count.toLocaleString()} songs`
+          : mode === "preview"
+            ? "Preview"
+            : mode === "apply"
+              ? job.kind === "lrc_offset"
+                ? `Apply ${countOf(count, ["shift", "shifts"])}`
+                : "Apply"
+              : `Run on ${count.toLocaleString()} ${MODE_LABEL[mode]}`;
 
   const start = () =>
     runJob.mutate(

@@ -7,19 +7,22 @@ from typing import Literal
 
 from sqlalchemy.orm import Session
 
-from app.db.models import DbSong, LyricsReport
+from app.db.models import DbSong, LyricsOption, LyricsReport
 from app.services.file_service import FileService
 from app.services.lyrics_alignment import recompute_alignment_line_indices
 
 logger = logging.getLogger(__name__)
 
-AlignmentRunMode = Literal["missing", "repair", "all", "retime"]
+AlignmentRunMode = Literal["missing", "repair", "all", "retime", "options"]
 ALIGNMENT_RUN_MODES: tuple[AlignmentRunMode, ...] = (
     "missing",
     "repair",
     "all",
     "retime",
+    "options",
 )
+# Options that come from a lyrics search, not from the song itself.
+_SEARCHED_SOURCES_EXCLUDED = ("stored", "transcript", "person")
 
 # Why a song needs its lyrics re-run. Order is the order they're reported in.
 RepairReason = Literal[
@@ -67,6 +70,22 @@ def _word_timing_reasons(song: DbSong) -> list[RepairReason]:
     return []
 
 
+def lyrics_work(session: Session, song: DbSong) -> bool:
+    """Whether a library run should leave the song's lyrics on screen alone:
+    real synced lyrics with word timing that fits them, and no open report."""
+    if not song.synced_lyrics or not song.word_synced_lyrics:
+        return False
+    if song.lyrics_from_transcript:
+        return False
+    reported = (
+        session.query(LyricsReport.id)
+        .filter(LyricsReport.song_id == song.id, LyricsReport.resolved_at.is_(None))
+        .first()
+        is not None
+    )
+    return not repair_reasons(song, reported=reported)
+
+
 def repair_reasons(song: DbSong, *, reported: bool) -> list[RepairReason]:
     """Why this song's lyrics need a fresh alignment run; empty when they look right."""
     reasons = _word_timing_reasons(song)
@@ -85,6 +104,9 @@ def select_songs_for_alignment(
     - `all`: every song with vocals.
     - `retime`: every song with vocals and lyrics, to be re-timed keeping its
       lyrics (no remote fetch): for measuring an aligner change on the same words.
+    - `options`: songs whose lyrics were never searched for as options (every
+      source asked, every result kept), hand-picked ones left alone; newest
+      first, since new songs are the likeliest to have bad lyrics.
 
     Returns the selected songs and how many songs have vocals.
     """
@@ -96,9 +118,17 @@ def select_songs_for_alignment(
         .distinct()
     }
 
+    searched_song_ids = {
+        row.song_id
+        for row in session.query(LyricsOption.song_id)
+        .filter(LyricsOption.source.notin_(_SEARCHED_SOURCES_EXCLUDED))
+        .distinct()
+    }
+    order = DbSong.date_added.desc() if mode == "options" else DbSong.date_added
+
     selected: list[tuple[DbSong, list[RepairReason]]] = []
     with_vocals = 0
-    for song in session.query(DbSong).order_by(DbSong.date_added).all():
+    for song in session.query(DbSong).order_by(order).all():
         if not file_service.get_vocals_path(song.id, ".mp3").exists():
             continue
         with_vocals += 1
@@ -108,6 +138,11 @@ def select_songs_for_alignment(
             or (mode == "missing" and not song.word_synced_lyrics)
             or (mode == "repair" and reasons)
             or (mode == "retime" and (song.synced_lyrics or song.plain_lyrics))
+            or (
+                mode == "options"
+                and song.lyrics_hand_picked_at is None
+                and song.id not in searched_song_ids
+            )
         ):
             selected.append((song, reasons))
     return selected, with_vocals

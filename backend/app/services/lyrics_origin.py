@@ -21,6 +21,9 @@ def mark_lyrics_not_transcript(song: Any) -> None:
 
 def mark_lyrics_from_source(song: Any, source: str) -> None:
     """Lyrics stored from a candidate `source` replace a transcript unless the
-    candidate is the song's own stored text (`db:*`), only re-timed."""
-    if not source.startswith("db:"):
+    candidate is the song's own stored text (`db:*`), only re-timed. A
+    transcript kept as a lyrics option (`transcript:<id>`) is still one."""
+    if source.startswith("transcript:"):
+        mark_lyrics_transcript(song)
+    elif not source.startswith("db:"):
         mark_lyrics_not_transcript(song)

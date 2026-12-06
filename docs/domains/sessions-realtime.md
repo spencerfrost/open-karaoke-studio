@@ -422,6 +422,7 @@ Client → server ([`websocket_unified_session_endpoint`](https://github.com/spe
 | `playback_play` / `playback_pause` / `reset_player_state` / `song_loaded` / `song_ready` / `song_failed` | owner | Updates and persists, relays the same type with `state`. `song_failed` gives the loaded song's turn back, and `playback_play` on a ready song that was given back takes it again; either sends `queue_updated` when the pointer moves. |
 | `join_queue_room` | — | Replies `queue_joined`. The socket is already in the room. This is just a handshake the Stage uses as its cue to ask for the queue. |
 | `request_queue_update` | — | Replies `queue_updated`, the same payload `GET /api/karaoke-queue` returns. Every item carries `performerId`. |
+| `open_lyrics_options {mode}` / `close_lyrics_options` | — | Relays `lyrics_options_opened {mode}` / `lyrics_options_closed` to the others, so a phone can open the lyrics options panel on the TV. `mode` is `words` or `timing`; another gets `permission_denied`. Nothing is stored. |
 | `presence {visible, on_controls}` | — | Records whether this socket's page is on screen and on `/controls`, against the device it authenticated as. Replies `presence_acknowledged {performer_id}` (this device's roster seat, or `null`), and broadcasts `presence_updated` if the device's summary changed. Non-boolean fields get `permission_denied {reason: "Malformed presence report"}`. |
 
 Server → client, beyond the replies above:
@@ -432,6 +433,8 @@ Server → client, beyond the replies above:
 | `roster_updated {name}` | `broadcast_roster_update`, on a new name, remove, restore | `useRoster`, which invalidates `["roster", code]` |
 | `session_ended {reason}` | `force_close_session_connections` | `sessionStore` (one listener, re-registered by every session-establishing action): `clearSession()` then a hard navigation to `/`. `endSession()` unregisters it first so the host's own recap modal survives. |
 | `presence_updated {performers: [{performerId, connected, visible, onControls}]}` | `broadcast_presence_update`, on a presence change and when a socket closes | `presenceStore`, read by the stage's `OpenYourPhonePrompt` |
+| `lyrics_changed {song_id}` | `broadcast_lyrics_changed` ([ws/lyrics.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/ws/lyrics.py)), from the lyrics options routes after a switch | `useLyricsSessionSync`, which invalidates `["songs", id]` and `["lyrics", id]` |
+| `lyrics_options_opened {mode}` / `lyrics_options_closed` | the relay above | `useLyricsSessionSync`, which opens or closes the stage's lyrics options panel |
 | `permission_denied {action, reason}` | host-only messages from a non-owner, a malformed `presence` | logged as an error by the service |
 
 ### Session isolation

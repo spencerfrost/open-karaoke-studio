@@ -36,7 +36,7 @@ class BatchRun(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     # Which job: a key of app.services.batch_jobs.JOBS.
     kind = Column(String, nullable=False, index=True)
-    # "missing", "all", or a job's own mode (alignment has "repair" and "retime").
+    # "missing", "all", or a job's own mode (alignment has "repair", "retime" and "options").
     mode = Column(String, nullable=False)
     # "queued" | "running" | "interrupted" | "pausing" | "paused" | "done" |
     # "failed" | "cancelled"

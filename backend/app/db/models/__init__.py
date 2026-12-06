@@ -12,6 +12,7 @@ from .host_settings import HostSettings
 from .job import DbJob, Job, JobStatus, JobStep
 from .lyrics_feedback import LyricsFeedback
 from .lyrics_line_fix import LyricsLineFix
+from .lyrics_option import LyricsOption, LyricsOptionPick
 from .lyrics_report import LyricsReport
 from .performance import PerformanceHistory
 from .performer import SessionPerformer
@@ -39,6 +40,8 @@ __all__ = [
     "BreakCheck",
     "LyricsFeedback",
     "LyricsLineFix",
+    "LyricsOption",
+    "LyricsOptionPick",
     "LyricsReport",
     "PerformanceHistory",
     "SessionPerformer",

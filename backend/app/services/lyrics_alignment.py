@@ -12,6 +12,8 @@ by HuggingFace in ~/.cache/huggingface/.
 
 import logging
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from time import perf_counter
 from typing import TypedDict
@@ -25,6 +27,27 @@ from app.services.lyrics_analysis import LrcLine, parse_lrc_lines
 from app.services.lyrics_timing import log_lyrics_event
 
 logger = logging.getLogger(__name__)
+
+
+# Audio and models loaded inside shared_alignment_inputs(), reused by every
+# alignment in that block instead of loading them again each time.
+_shared_inputs: ContextVar[dict | None] = ContextVar(
+    "lyrics_alignment_shared_inputs", default=None
+)
+
+
+@contextmanager
+def shared_alignment_inputs():
+    """Load each song's vocals and each alignment model once in this block.
+
+    A lyrics run lines up several options against the same vocals; without
+    this every one reloads, resamples and loads the model again.
+    """
+    token = _shared_inputs.set({})
+    try:
+        yield
+    finally:
+        _shared_inputs.reset(token)
 
 
 _INSTR_MIN_GAP_SECONDS = 6.0
@@ -468,29 +491,36 @@ def _align_segments(
     device = _resolve_alignment_device(device)
     song_id = _song_id_from_vocals_path(vocals_path)
 
-    # Load audio
-    logger.info("Loading lead + backing vocals from %s", vocals_path.parent)
-    audio_load_started_at = perf_counter()
-    y, sr = load_sung_vocals(vocals_path)
-    log_lyrics_event(
-        song_id,
-        "lyrics_audio_loaded",
-        alignment_mode=alignment_mode,
-        elapsed_ms=round((perf_counter() - audio_load_started_at) * 1000, 1),
-        sample_rate=sr,
-    )
-    # WhisperX expects float32 numpy array at 16kHz
-    import librosa
+    shared = _shared_inputs.get()
+    audio_key = ("audio", str(vocals_path))
+    if shared is not None and audio_key in shared:
+        y_16k = shared[audio_key]
+    else:
+        # Load audio
+        logger.info("Loading lead + backing vocals from %s", vocals_path.parent)
+        audio_load_started_at = perf_counter()
+        y, sr = load_sung_vocals(vocals_path)
+        log_lyrics_event(
+            song_id,
+            "lyrics_audio_loaded",
+            alignment_mode=alignment_mode,
+            elapsed_ms=round((perf_counter() - audio_load_started_at) * 1000, 1),
+            sample_rate=sr,
+        )
+        # WhisperX expects float32 numpy array at 16kHz
+        import librosa
 
-    resample_started_at = perf_counter()
-    y_16k = librosa.resample(y, orig_sr=sr, target_sr=16000).astype(np.float32)
-    log_lyrics_event(
-        song_id,
-        "lyrics_audio_resampled",
-        alignment_mode=alignment_mode,
-        elapsed_ms=round((perf_counter() - resample_started_at) * 1000, 1),
-        sample_count=len(y_16k),
-    )
+        resample_started_at = perf_counter()
+        y_16k = librosa.resample(y, orig_sr=sr, target_sr=16000).astype(np.float32)
+        log_lyrics_event(
+            song_id,
+            "lyrics_audio_resampled",
+            alignment_mode=alignment_mode,
+            elapsed_ms=round((perf_counter() - resample_started_at) * 1000, 1),
+            sample_count=len(y_16k),
+        )
+        if shared is not None:
+            shared[audio_key] = y_16k
 
     if not segments:
         logger.warning("align_lyrics_to_vocals: no segments constructed")
@@ -512,17 +542,23 @@ def _align_segments(
         if _is_cuda_device(device):
             begin_gpu_activity(f"lyrics-alignment:{language}")
             activity_started = True
-        model_a, metadata = whisperx.load_align_model(
-            language_code=language, device=device
-        )
-        log_lyrics_event(
-            song_id,
-            "lyrics_model_loaded",
-            alignment_mode=alignment_mode,
-            elapsed_ms=round((perf_counter() - model_load_started_at) * 1000, 1),
-            language=language,
-            device=device,
-        )
+        model_key = ("model", language, device)
+        if shared is not None and model_key in shared:
+            model_a, metadata = shared[model_key]
+        else:
+            model_a, metadata = whisperx.load_align_model(
+                language_code=language, device=device
+            )
+            if shared is not None:
+                shared[model_key] = (model_a, metadata)
+            log_lyrics_event(
+                song_id,
+                "lyrics_model_loaded",
+                alignment_mode=alignment_mode,
+                elapsed_ms=round((perf_counter() - model_load_started_at) * 1000, 1),
+                language=language,
+                device=device,
+            )
         align_started_at = perf_counter()
         result = whisperx.align(
             segments,

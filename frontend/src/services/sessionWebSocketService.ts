@@ -87,7 +87,17 @@ interface SessionWebSocketEvents {
   presence_updated: (data: { performers: PerformerPresence[] }) => void;
   /** Reply to this device's own `presence` report: which seat it is. */
   presence_acknowledged: (data: { performer_id: number | null }) => void;
+
+  // Lyrics events
+  /** A song shows other lyrics now (someone picked another option). */
+  lyrics_changed: (data: { song_id: string }) => void;
+  /** Someone asked the TV to open the lyrics options panel in this mode. */
+  lyrics_options_opened: (data: { mode: LyricsOptionsMode }) => void;
+  lyrics_options_closed: () => void;
 }
+
+/** "words": options with other words. "timing": the same words timed other ways. */
+export type LyricsOptionsMode = "words" | "timing";
 
 /** What this page reports about itself. See setPresence. */
 export interface PagePresence {
@@ -113,6 +123,8 @@ type EventData =
   | { name: string }
   | { performers: PerformerPresence[] }
   | { performer_id: number | null }
+  | { song_id: string }
+  | { mode: LyricsOptionsMode }
   | undefined;
 
 function socketUrl(sessionId: string): string {
@@ -386,6 +398,15 @@ class SessionWebSocketService {
   }
 
   // === PERFORMANCE CONTROL METHODS ===
+
+  /** Open the lyrics options panel on the session's TV, for whoever has the mouse. */
+  openLyricsOptions(mode: LyricsOptionsMode) {
+    this.send({ type: "open_lyrics_options", mode });
+  }
+
+  closeLyricsOptions() {
+    this.send({ type: "close_lyrics_options" });
+  }
 
   /**
    * Update performance control (volume, lyrics, etc.)

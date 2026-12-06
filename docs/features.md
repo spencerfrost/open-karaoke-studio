@@ -364,7 +364,7 @@ the show.
 - **Rails collapse** to icon strips the moment a song starts, and a waveform and thin progress
   line appear along the bottom. A click, a key or deliberate mouse movement brings them back.
   They collapse again after 4 seconds of no activity
-- **Keys:** Space/Enter play-pause · ↑↓ vocal volume · ←→ lyrics timing ±100 ms · F fullscreen ·
+- **Keys:** Space/Enter play-pause · ↑↓ vocal volume · ←→ lyrics timing ±0.5 s · F fullscreen ·
   L songbook · E fix the line being sung. All remappable (see [Stage Keys](#stage-keys))
 - **Scales to the screen:** the whole stage is sized from the viewport, so it keeps its
   proportions on any TV
@@ -420,10 +420,11 @@ always match.
   headphones output for the singer
 - **Lyrics:**
   - Search & replace, paste
-  - Timing offset: drag the readout, −/+ buttons (100 ms), reset, "Save timing to song"
+  - Timing offset: drag the readout, −/+ buttons (0.5 s), reset, "Save timing to song"
     (synced lyrics only)
   - Text size
-  - "Something wrong?" — report Wrong words or Out of sync
+  - "Lyrics wrong?" — Wrong words / Out of sync open the lyrics options panel on the TV (from
+    the phone too); Next lyrics switches to the next-best copy; a list picks any copy
 - **More:** instrumental volume, lyrics auto-scroll
 
 **Status:** ✅ Working
@@ -641,8 +642,14 @@ How it works: [Lyrics System](/domains/lyrics-system).
   - Source indicator
   - Line count display
   - Select and confirm before saving
-- **Reports:** a singer can report Wrong words or Out of sync. The app tries other lyrics or
-  re-times the same words, and lists the report on the admin Lyrics Reports page
+- **Lyrics options:** every copy of a song's lyrics the app finds (YouTube Music for the song's
+  own video, LRCLIB, NetEase, Megalobiz…) is kept and scored, and the best shown. While the song
+  plays, Wrong words or Out of sync opens a panel with every copy side by side, each lighting its
+  own line against the playing song; "Use this" (or "Use this and restart") switches, saved for
+  the song, with Undo. Next lyrics switches without the panel.
+- **Reports:** when the panel has nothing better, "Ask for a fix" reports Wrong words or Out of
+  sync. The app tries other lyrics or re-times the same words, and lists the report on the admin
+  Lyrics Reports page
 
 **Status:** ✅ Working
 
@@ -650,7 +657,8 @@ How it works: [Lyrics System](/domains/lyrics-system).
 - [LyricsFetchDialog.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/components/LyricsFetchDialog.tsx) - Fetch dialog
 - [LyricsResults.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/components/LyricsResults.tsx) - Results display
 - [useLyrics.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/hooks/api/useLyrics.ts) - Lyrics API hooks
-- [LyricsReportRow.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/performance/controls/LyricsReportRow.tsx) - Report buttons
+- [LyricsOptionsRow.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/performance/controls/LyricsOptionsRow.tsx) - Wrong words / Out of sync / Next lyrics / the list
+- [LyricsOptionsPanel.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/components/LyricsOptionsPanel.tsx) - The comparison panel
 
 **Known Limitations:**
 - Picking a plain-only result on a song that has synced lyrics keeps the old synced lyrics on

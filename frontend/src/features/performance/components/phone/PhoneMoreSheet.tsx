@@ -1,6 +1,6 @@
 /**
  * PhoneMoreSheet - everything a singer needs once, not every line: lyrics
- * repairs, reports, lyrics size, auto-scroll and the music volume.
+ * repairs, lyrics size, auto-scroll and the music volume.
  *
  * Saving goes through useLyricsFixes, the same code the stage rail uses. The
  * search and paste dialogs open after the sheet closes, rather than stacking
@@ -29,7 +29,7 @@ import {
   getLyricsSizeLabel,
   type LyricsSize,
 } from "@/utils/performanceControls";
-import { LYRICS_REPORTS, useLyricsFixes } from "../../hooks/useLyricsFixes";
+import { useLyricsFixes } from "../../hooks/useLyricsFixes";
 import { phoneSectionLabelClass } from "./phoneStyles";
 
 const SIZES: LyricsSize[] = ["small", "medium", "large"];
@@ -123,30 +123,6 @@ const PhoneMoreSheet: React.FC<PhoneMoreSheetProps> = ({
                   Paste lyrics
                 </Button>
               </section>
-
-              {fixes.hasLyrics && (
-                <section className="flex flex-col gap-2">
-                  <h2 className={phoneSectionLabelClass}>Something wrong?</h2>
-                  <div className="grid grid-cols-2 gap-2">
-                    {LYRICS_REPORTS.map(({ kind, label }) => {
-                      const isReported = fixes.reported.has(kind);
-                      return (
-                        <Button
-                          key={kind}
-                          variant="ghost"
-                          disabled={
-                            !fixes.songId || fixes.isReporting || isReported
-                          }
-                          onClick={() => fixes.report(kind)}
-                          className="h-13 rounded-md border border-glass-border/20 text-lg font-semibold text-foreground"
-                        >
-                          {isReported ? "Reported" : label}
-                        </Button>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
 
               <section className="flex flex-col gap-2">
                 <h2 className={phoneSectionLabelClass}>Lyrics size</h2>

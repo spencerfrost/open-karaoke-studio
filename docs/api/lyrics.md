@@ -229,6 +229,80 @@ POST /api/lyrics/songs/{song_id}/align-db?language=en&source=plain
 
 ---
 
+## Lyrics Options
+
+Every copy of a song's lyrics a search found, kept so the best can be shown and anyone in the
+session can switch; see [Lyrics System § Lyrics options](/domains/lyrics-system#lyrics-options).
+Host or session member. A switch is saved for the song (it becomes hand-picked) and sends
+`lyrics_changed` to the requester's session.
+
+### List a Song's Options
+
+```http
+GET /api/lyrics/songs/{song_id}/options
+```
+
+Options that can go on screen, most confident first (dropped and rejected ones are left out):
+
+```json
+[
+  {
+    "id": 12,
+    "label": "YouTube Music",
+    "source": "youtube_music",
+    "provider": "LyricFind",
+    "kind": "synced",
+    "status": "timed",
+    "confidence": 0.71,
+    "wordsKey": "3f9c…",
+    "matchedVideo": true,
+    "isCurrent": true,
+    "timed": true,
+    "lrc": "[00:16.30]…",
+    "shiftedLrc": null,
+    "shift": null,
+    "shownTiming": "found",
+    "plain": null
+  }
+]
+```
+
+`lrc` is the LRC to show (for an untimed synced option, its own line times); `shiftedLrc` the
+same moved by a whole-song shift that lined it up better (`shift` seconds). `plain` is set for
+plain options.
+
+### Use an Option
+
+```http
+POST /api/lyrics/songs/{song_id}/options/{option_id}/use
+```
+
+```json
+{ "timing": "found", "via": "panel_words" }
+```
+
+`timing` is `found` or `shifted`; left out, an option with a whole-song shift goes up shifted. `via` is where the pick was made (`panel_words`,
+`panel_timing`, `dropdown`, `next`, `undo`), recorded with it. A timed option shows at once; one
+without timing shows as it is and is timed in the background.
+
+```json
+{ "option": { "id": 12, "…": "…" }, "previousOptionId": 9, "previousTiming": "found", "timingQueued": false }
+```
+
+`409` when the option was dropped or rejected, or has no shifted timing.
+
+### Next Option
+
+```http
+POST /api/lyrics/songs/{song_id}/options/next
+```
+
+Switches to the next timed synced option by confidence, wrapping round (plain and untimed ones
+only when nothing else is left). Answers like Use an Option, or `{ "none": true }` when the song
+has no other option.
+
+---
+
 ## Lyrics Reports
 
 Anyone singing can report that a song's lyrics are wrong. A report records what was on screen and
@@ -508,7 +582,7 @@ GET /api/lyrics/batch/align
 
 ### Run Batch Alignment
 
-Runs go through the `lyrics_alignment` batch job (modes `missing`, `repair`, `all`): see [Admin API](admin.md).
+Runs go through the `lyrics_alignment` batch job (modes `missing`, `repair`, `all`, `retime`, `options`): see [Admin API](admin.md).
 
 ---
 

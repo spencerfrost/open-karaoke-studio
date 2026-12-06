@@ -55,3 +55,17 @@ def library(tmp_path):
     """Point the jobs' song library at a temp folder."""
     with patch("app.config.get_config", return_value=Mock(BASE_LIBRARY_DIR=tmp_path)):
         yield tmp_path
+
+
+@pytest.fixture(autouse=True)
+def shift_check_queue():
+    """Lyrics jobs never ask the real lyrics sites, or queue a shift check.
+
+    Tests that want options found patch `find_options` themselves; tests that
+    want to see the check queued take this fixture, which is its mock.
+    """
+    with (
+        patch("app.services.lyrics_option_service.find_options", return_value=[]),
+        patch("app.jobs.lyrics_dispatch.queue_lyrics_shift_check") as queue_check,
+    ):
+        yield queue_check

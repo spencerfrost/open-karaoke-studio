@@ -164,6 +164,14 @@ interface JobData {
 | `presence_acknowledged` | Reply to this device's own `presence` report: the roster seat it's linked to (`null` for the stage or a device that never gave a name) | `{ performer_id: number \| null }` |
 | `presence_updated` | Broadcast to the session when any linked phone's presence changes, and when one disconnects | `{ performers: PerformerPresence[] }` |
 
+##### Lyrics (Broadcast to Session)
+
+| Type | Description | Payload |
+|------|-------------|---------|
+| `lyrics_changed` | Someone switched the song's lyrics to another option (sent by `POST /api/lyrics/songs/{id}/options/…`); screens showing it reload its lyrics | `{ song_id: string }` |
+| `lyrics_options_opened` | A device asked the TV to open the lyrics options panel; everyone but the sender gets it | `{ mode: "words" \| "timing" }` |
+| `lyrics_options_closed` | A device asked the TV to close the panel | none |
+
 ##### UI Events (Broadcast to Session)
 
 | Type | Description | Payload |
@@ -187,6 +195,13 @@ interface JobData {
 | Type | Description | Sender | Payload |
 |------|-------------|--------|---------|
 | `update_performance_control` | Change a mix/display control (`vocal_volume`, `backing_vocal_volume`, `instrumental_volume`, `headphones_volume`, `lyrics_size`, `lyrics_offset`); any other `control` gets `permission_denied` | All | `{ control: string, value: ControlValue }` |
+
+##### Lyrics
+
+| Type | Description | Sender | Payload |
+|------|-------------|--------|---------|
+| `open_lyrics_options` | Open the lyrics options panel on the TV in a mode, for whoever has the mouse there. Nothing is stored. Another `mode` gets `permission_denied` | All | `{ mode: "words" \| "timing" }` |
+| `close_lyrics_options` | Close the panel on the TV | All | none |
 
 ##### Playback Controls (Host Only)
 
@@ -307,6 +322,8 @@ sequenceDiagram
 | `join_queue_room` | ✅ | ✅ |
 | `request_queue_update` | ✅ | ✅ |
 | `presence` | ✅ | ✅ |
+| `open_lyrics_options` | ✅ | ✅ |
+| `close_lyrics_options` | ✅ | ✅ |
 | `toggle_fullscreen` | ✅ | ✅ |
 
 ---

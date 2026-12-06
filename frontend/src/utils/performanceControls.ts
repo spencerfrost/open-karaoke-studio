@@ -63,7 +63,7 @@ export function toggleVolume(
 }
 
 /** One press of a lyrics timing control, on every surface. */
-export const LYRICS_OFFSET_STEP_MS = 100;
+export const LYRICS_OFFSET_STEP_MS = 500;
 
 /**
  * Lyrics offset in milliseconds as a signed readout in seconds: "+0.3s", "-1.2s".

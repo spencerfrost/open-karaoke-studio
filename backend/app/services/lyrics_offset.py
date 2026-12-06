@@ -18,6 +18,7 @@ one's docs before applying its number:
 
 import logging
 import re
+from collections.abc import Callable
 from pathlib import Path
 from statistics import median
 from typing import Literal, Optional
@@ -489,6 +490,10 @@ def _fine_shifts(
     return sorted(shift for shift in shifts if abs(shift) <= max_shift)
 
 
+class SweepInterrupted(Exception):
+    """The caller asked the sweep to stop so something else can use the worker."""
+
+
 def sweep_lrc_offset(
     lrc_content: str,
     vocals_path: Path,
@@ -499,6 +504,7 @@ def sweep_lrc_offset(
     fine_step: Optional[float] = None,
     fine_reach: Optional[float] = None,
     fine_around_zero: bool = True,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> Optional[LrcOffsetSweep]:
     """Find a global LRC offset by re-aligning the lyrics at a range of shifts.
 
@@ -514,6 +520,8 @@ def sweep_lrc_offset(
     and its neighbours, `fine_step` apart (or out to `fine_reach` either side),
     and the best of both passes wins. Without `fine_around_zero`, the fine pass
     is skipped when the coarse best is no shift at all, which is most songs.
+
+    `should_stop` is asked before each alignment; True raises SweepInterrupted.
 
     Loads the audio and alignment model once; each shift is one alignment
     pass (~1s per 3-minute song on GPU). Returns None if alignment fails.
@@ -549,6 +557,8 @@ def sweep_lrc_offset(
             for shift in shifts:
                 if shift in scores:
                     continue
+                if should_stop is not None and should_stop():
+                    raise SweepInterrupted()
                 segments = _lrc_lines_to_segments(
                     parse_lrc_lines(shift_lrc_timestamps(lrc_content, shift))
                 )
@@ -576,6 +586,8 @@ def sweep_lrc_offset(
                 score_shifts(
                     _fine_shifts(coarse_best, step, fine_step, max_shift, fine_reach)
                 )
+    except SweepInterrupted:
+        raise
     except Exception as exc:
         # A full GPU isn't this song's fault: the task waits and tries again.
         if is_cuda_out_of_memory(exc):

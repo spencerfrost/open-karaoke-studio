@@ -222,12 +222,12 @@ two live save paths (songs PATCH and lyrics POST) each set hand-picked and re-al
 flowchart LR
     Ingest["Ingestion<br/>download done ~12%"] -->|send_task| Prefetch["prefetch_song_lyrics"]
     Vocals["Ingestion<br/>vocals.mp3 ready"] -->|send_task, direct| Align["align_song_lyrics"]
-    Save["Person saves lyrics<br/>PATCH /songs · POST /lyrics/songs · report undo"] -->|realign_hand_picked_lyrics<br/>include_remote=False| Enq["enqueue_song_alignment<br/><i>skips if a run is in flight</i>"]
+    Save["Person saves lyrics or picks an option<br/>PATCH /songs · POST /lyrics/songs · report undo · options/use"] -->|realign_hand_picked_lyrics<br/>include_remote=False| Enq["enqueue_song_alignment<br/><i>skips if a run is in flight</i>"]
     Report["POST /lyrics/songs/{id}/reports"] -->|include_remote=True| Enq
     Button["Song dialog: language change<br/>POST /lyrics/songs/{id}/align"] --> Enq
     Queued["Song queued to sing<br/>word timing version behind"] -->|include_remote only<br/>without lyrics| Enq
     AlignDb["POST …/align-db<br/><i>no UI caller</i>"] -->|include_remote=False| Enq
-    BatchBtn["Admin → Background jobs<br/>Lyrics alignment: Missing · Needs repair · All"] --> Batch["batch_align_lyrics"] -->|per song, include_remote=True,<br/>background=True| Enq
+    BatchBtn["Admin → Background jobs<br/>Lyrics alignment: Missing · Needs repair · All · Find options"] --> Batch["batch_align_lyrics"] -->|per song, include_remote=True,<br/>background=True| Enq
     Enq --> Align
     Align -->|lyrics changed mid-run| Enq
 ```
@@ -256,37 +256,83 @@ any. See
 [Ingestion pipeline § Catching up when a song is queued](ingestion-pipeline.md#catching-up-when-a-song-is-queued).
 
 `prefetch_song_lyrics` exists so a newly added song shows *some* lyrics within seconds, before
-separation produces `vocals.mp3`. It builds the same candidate list the alignment task does and
-stores the top remote candidate (synced before plain), but only into empty columns. When
+separation produces `vocals.mp3`. It finds the song's [lyrics options](#lyrics-options) and
+stores the most confident one (synced before plain), but only into empty columns. When
 `align_song_lyrics` starts later it repeats that step (`select_initial_lyrics` +
 `_persist_initial_lyrics_candidate`), so a song uploaded without the YouTube flow still gets
 lyrics up front.
 
-### Candidates
+A person changing a song's title or artist (the song dialog, applying a recording, accepting an
+AcoustID suggestion) queues `refresh_song_lyrics_options` (`search_lyrics_again` in
+[lyrics_dispatch.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/lyrics_dispatch.py)):
+the title-search sources are asked again under the new names, their old results are dropped
+unless one is on screen, and a song that isn't hand-picked is timed again.
 
-[lyrics_selection.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_selection.py) `build_alignment_attempts`
-returns an ordered list of `{content, source_type, source, persist}`:
+### Lyrics options
 
-1. The stored lyrics: `db:synced`, then `db:plain`.
-2. Unless `include_remote` is false: up to 3 LRCLIB results (`lrclib:1..3`, each contributing its
-   synced and plain text) and the single syncedlyrics result (`syncedlyrics:1`, which runs
-   Genius → Lrclib for plain and Musixmatch → Lrclib → NetEase → Megalobiz for synced).
-3. Exact duplicates are dropped. Any candidate whose **words key** matches a "words" report is
-   dropped too, *including the stored lyrics*.
-4. Sorted: stored before remote, synced before plain.
-5. After synced candidates are [formatted](#the-alignment-waterfall), every
-   [line fix](#line-fixes-a-host-fixes-lines-on-the-stage) is put on its lines in each candidate.
-   A candidate whose fixed words were reported as wrong is dropped, and candidates that read the
-   same once fixed are kept once. `prefetch_song_lyrics` does the same before storing.
+Every copy of a song's lyrics a search finds is kept as a row in `song_lyrics_options`
+([lyrics_option.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/db/models/lyrics_option.py)),
+with its source, kind (synced or plain), listed track length, a confidence, the signals behind
+it, and its timing once lined up with the vocals. `songs.lyrics_option_id` names the one on
+screen; the song's lyrics columns stay the copy everything reads.
+
+```mermaid
+flowchart LR
+    Search["find_options<br/><i>every source in parallel</i>"] --> Clean["clean: credit lines out,<br/>exact repeats merged"]
+    Clean --> Found["found step<br/><i>source, synced, length vs our audio</i>"]
+    Found -->|wrong length, too short,<br/>rejected words| Dropped["dropped / rejected<br/><i>kept, never shown</i>"]
+    Found --> Timed["timed step<br/><i>alignment score, whole-song shift</i>"]
+    Timed --> Shown["most confident one on screen"]
+    Timed --> Switch["the rest: one click away"]
+```
+
+**Sources** ([lyrics_options.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_options.py)),
+asked in parallel with a 25 s limit; one that fails or is slow is logged and left out:
+
+| Source | How it's found | Gives |
+|---|---|---|
+| YouTube Music | `get_watch_playlist(video_id)`: the song's own video, no title search | LyricFind or Musixmatch text, line-timed or plain, and the track length |
+| LRCLIB | title, artist (and album, dropped if it hides every result) | up to 8 synced and 8 plain results, each with its length |
+| Musixmatch, NetEase, Megalobiz | syncedlyrics, one call per provider | synced |
+| Genius | syncedlyrics | plain |
+
+Musixmatch (no user token) and Genius (403) currently return nothing.
+
+Lyrics the song already had become a `stored` option, a person's paste or search pick a
+`person` option, and an AI transcript a `transcript` option, so nothing on screen is lost when
+options are found. These three are never dropped by the found-step checks, only ranked.
+
+**Confidence** ([lyrics_confidence.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_confidence.py))
+is updated at each step, and each input is kept in the option's `signals`:
+
+- **Found:** a starting value by source (person 0.7, YouTube Music 0.6, LRCLIB and Musixmatch
+  0.5, stored 0.45, NetEase and Genius 0.35, Megalobiz 0.3, transcript 0.2), +0.1 for synced,
+  +0.1 for a listed length within 3 s of our audio (+0.03 within 8 s). A listed length more than
+  8 s off is another version: **dropped**. A source with no length (syncedlyrics) is checked one
+  way only: a last lyric more than 5 s after our audio ends is dropped, an early one isn't
+  (outros). The length checks are off when our own duration is under 30 s. Fewer than 4 lines is
+  dropped.
+- **Timed:** 0.75 × the alignment score (the shifted score when a shift was applied) + 0.25 ×
+  the found confidence, +0.02 when it's matched to the song's video.
+
+Rejected words (a "words" report's **words key**) mark an option `rejected`. Line fixes go on
+every option's text when it's aligned, as before.
 
 `include_remote` is forced off when the song is hand-picked, and when the only reports the app
-hasn't acted on yet are "timing" reports.
+hasn't acted on yet are "timing" reports. Then only the lyrics on screen (`db:synced`,
+`db:plain`, from `build_alignment_attempts` in
+[lyrics_selection.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_selection.py))
+are timed.
+
+A run within 10 minutes of the last search reuses its options instead of asking every source
+again: the add-time search runs minutes before alignment.
 
 The **words key** (`lyrics_words_key` in
 [lyrics_retiming.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_retiming.py)) is a hash of the lowercased,
 punctuation-free word sequence, ignoring timestamps, blank lines and `[Chorus]` headers. A plain
 and a synced copy of the same lyrics share a key. This is what lets "these words are wrong" reject
-a lyrics *text* across every provider that serves it.
+a lyrics *text* across every provider that serves it, and what groups options with the same
+words for the [options panel](#switching-lyrics-on-the-stage).
 
 ### The alignment waterfall
 
@@ -314,9 +360,18 @@ flowchart TB
     HasSynced -->|no, plain only| RetimeP["Re-time plain from ASR"] --> RT2{"fit?"}
     RT2 -->|yes| Retimed
     RT2 -->|no| PlainOnly["plain_only<br/><i>static text</i>"]
-    HasSynced -->|yes| Loop["Force-align each synced candidate<br/>in order"]
-    Loop --> Score{"mean score ≥ 0.3<br/>and words read as<br/>the LRC?"}
-    Score -->|first one that passes| OK["ok<br/><i>store that LRC + its words</i>"]
+    HasSynced -->|"only the song's own<br/>AI transcript"| PlainFound{"plain lyrics<br/>from a source?"}
+    PlainFound -->|yes| RetimeF["Re-time those from ASR"] --> RT4{"fit?"}
+    RT4 -->|yes| Retimed
+    RT4 -->|no| Loop
+    PlainFound -->|no| Loop
+    HasSynced -->|yes| Loop["Force-align every synced option<br/>most confident first, up to 8<br/><i>timing kept on each option</i>"]
+    Loop --> Score{"any with mean score ≥ 0.3<br/>and words that read as<br/>the LRC?"}
+    Score -->|yes| Winner["Most confident one wins<br/><i>score weighed with found confidence</i>"]
+    Winner --> WSweep{"shift known from an<br/>earlier check, and<br/>still better?"}
+    WSweep -->|yes| Offset
+    WSweep -->|no| OK["ok<br/><i>store that LRC + its words</i>"]
+    OK -.->|"queued, low priority"| Check["whole-song shift check"]
     Score -->|none| Sweep["Offset sweep on the best one<br/><i>±12s in 0.5s steps</i>"]
     Sweep --> SweepOk{"gain ≥ 0.03<br/>and score ≥ 0.3?"}
     SweepOk -->|yes| Offset["offset_corrected"]
@@ -326,6 +381,33 @@ flowchart TB
 ```
 
 The rules behind those boxes:
+
+- **Every option is timed, and the best wins.** All synced options (up to 8) are lined up with
+  the vocals in one run, sharing one load of the audio and the alignment model
+  (`shared_alignment_inputs` in
+  [lyrics_alignment.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_alignment.py)).
+  Each option keeps its alignment, so switching to it later needs no GPU.
+
+- **The whole-song shift check comes after the lyrics are stored.** It takes about 25 alignments,
+  so it's its own task, `check_song_lyrics_shift` in
+  [lrc_offset_tasks.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/lrc_offset_tasks.py),
+  on the low-priority `lyrics_backfill` queue. It runs the [LRC offset sweep job](#lrc-offset-sweep-job)'s
+  sweep on the stored lyrics and applies a shift that passes its gate (a gain of at least 0.07),
+  keeping the timing as found and shifted on the option.
+  - It makes way: before each alignment it looks at the `lyrics` queue, and if anyone is waiting it
+    goes back on the low-priority queue and starts over later.
+  - It never moves the lyrics of a song loaded on a stage. The measured shift waits on the song
+    (`lrc_offset_pending_shift`) and the task looks again every minute. A session untouched for an
+    hour doesn't count.
+  - Hand-picked lyrics, AI transcripts and lyrics re-timed from the recording aren't checked.
+  - Aligning the song again keeps a shift found before, as long as it still scores at least 0.03
+    better than the lyrics as found.
+
+- **Real lyrics beat the song's own AI transcript.** A transcribed song's transcript is one of
+  its options, and it's synced, so on its own it would always beat lyrics a source found as plain
+  text (plain is never force-aligned). When the transcript is the only synced option, the plain
+  ones found are re-timed from ASR first. If one fits, it's shown and the **Lyrics by AI** flag
+  clears. If none fits, the transcript is timed and stays. Either way the other stays an option.
 
 - **Alignment hears the lead and backing vocals together.** Forced alignment, the offset sweep
   and the anchor offset estimate load `vocals.mp3` summed with `backing_vocals.mp3`
@@ -424,11 +506,43 @@ wav2vec2 alignment model and the ASR language:
 - The song dialog's **Sung language** picker ([DetailsTab.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/songs/components/song-details/tabs/DetailsTab.tsx))
   saves the language and, if it changed, calls `POST /lyrics/songs/{id}/align`.
 
+## Switching lyrics on the stage
+
+Whoever has the mouse at the TV, or a phone in the session, can switch the song to another
+option while it plays. A pick is saved for the song: it sets `lyrics_option_id` and
+`lyrics_hand_picked_at`, so later runs only time it. Every switch is recorded in
+`lyrics_option_picks` (from, to, where it was made), as a vote on which sources to trust.
+
+- **Wrong words** and **Out of sync** (TV rail, phone controls) open the options panel on the
+  TV. Wrong words shows one column per different text (by words key). Out of sync shows the lyrics
+  on screen next to other timings of them: with or without the whole-song shift, and other
+  sources' synced copies that share at least 70% of the words (sources rarely agree on every
+  "ooh"). It also has 1 s earlier/later nudges on the live offset. Each column lights its own line against the same
+  playback time. "Use this" switches; "Use this and restart" also starts the song again. With
+  nothing to offer, "Ask for a fix" files the [report](#reports-someone-singing-says-the-lyrics-are-wrong).
+- **Next lyrics** goes to the next timed synced option by confidence, wrapping round; plain and
+  untimed ones only when nothing else is left.
+- **The list** under them picks any option directly.
+- An option with a whole-song shift goes up shifted, unless the timing as found is picked in Out
+  of sync. Undo brings back the timing that was on screen.
+
+A timed option shows at once. A plain or untimed one shows as it is and is timed in the
+background (the hand-picked run), then updates. The routes are in
+[lyrics.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/lyrics.py)
+(`GET /songs/{id}/options`, `POST /songs/{id}/options/{option_id}/use`,
+`POST /songs/{id}/options/next`), the logic in
+[lyrics_option_service.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_option_service.py).
+After a switch the route sends `lyrics_changed` to the session, so every screen reloads the song's
+lyrics. A phone opens the panel with `open_lyrics_options` (see
+[WebSocket protocol](../websocket-protocol.md)). The panel is
+[LyricsOptionsPanel.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/components/LyricsOptionsPanel.tsx).
+
 ## Reports: someone singing says the lyrics are wrong
 
-The performance controls have a **Something wrong? [Wrong words] [Out of sync]** row
-([LyricsReportRow.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/performance/controls/LyricsReportRow.tsx)).
-Any session member can use it, not only admins.
+A report comes from the options panel's **Ask for a fix** (when it has nothing else to
+offer, or none of the timings fit), opened by the **Wrong words** / **Out of sync** buttons
+([LyricsOptionsPanel.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/components/LyricsOptionsPanel.tsx)).
+Any session member can send one, not only admins.
 
 ```mermaid
 sequenceDiagram
@@ -622,17 +736,25 @@ run, and why:
 | `reported` | An unresolved lyrics report exists |
 
 `batch_align_lyrics` ([batch_tasks.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/jobs/batch_tasks.py)) runs in mode
-`missing`, `repair`, `all` or `retime`. `retime` takes every song with vocals and lyrics and
+`missing`, `repair`, `all`, `retime` or `options`. `retime` takes every song with vocals and lyrics and
 runs it without remote candidates, so each keeps its lyrics and only the timing is redone: the
-way to measure an aligner change on the same words. It aligns nothing itself. Its run stays open after queuing and counts the queued jobs as they finish (`refresh_handed_off` in [batch_run_repository.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/repositories/batch_run_repository.py)), and stopping or pausing it takes the waiting ones off the queue (Resume queues the paused ones again). It only takes off jobs still on the tasks it queued, so a song someone asked for by hand meanwhile keeps its place. It queues one `align_song_lyrics` per
+way to measure an aligner change on the same words. `options` takes songs whose
+[lyrics options](#lyrics-options) were never searched for (hand-picked ones left alone), newest
+first, since new songs are the likeliest to have bad lyrics. It aligns nothing itself. Its run stays open after queuing and counts the queued jobs as they finish (`refresh_handed_off` in [batch_run_repository.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/repositories/batch_run_repository.py)), and stopping or pausing it takes the waiting ones off the queue (Resume queues the paused ones again). It only takes off jobs still on the tasks it queued, so a song someone asked for by hand meanwhile keeps its place. It queues one `align_song_lyrics` per
 selected song on the low-priority `lyrics_backfill` queue, so a batch song goes through exactly
 the waterfall above, but only when no new song or fix is waiting. The admin control is the **Lyrics alignment** card on the
 Background jobs page ([jobInfo.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/admin/jobInfo.ts)). Its counts come
 from `alignment_summary` in [batch_jobs.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/batch_jobs.py).
 
+**Library runs leave lyrics that work alone** (`lyrics_work` in
+[lyrics_repair.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_repair.py)):
+synced lyrics with word timing that fits them, not an AI transcript, with no open report. In every
+mode but `retime`, such a song gets its other options found and timed, ready to switch to, and
+what's on screen isn't touched (`options_only`). Re-timing working lyrics is `retime`'s job.
+
 ### LRC offset sweep job
 
-The waterfall sweeps for an offset only when no candidate passes the 0.3 gate. An LRC off by a
+Inside the waterfall, a sweep runs only when no candidate passes the 0.3 gate. An LRC off by a
 whole line passes anyway: each line's window still holds someone singing, just the line before
 or after, which scores about 0.4–0.5. Its words are then lit one line early or late.
 

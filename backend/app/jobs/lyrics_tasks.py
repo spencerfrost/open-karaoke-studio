@@ -1,11 +1,11 @@
 """Lyrics-alignment Celery tasks."""
 
 import json
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 from celery.utils.log import get_task_logger
 
@@ -51,6 +51,12 @@ MIN_OFFSET_GAIN = 0.03
 # Lyrics are re-timed from an ASR transcript only when at least this share of
 # their words matched it. Below it, the text is likely another song or version.
 MIN_RETIME_MATCH_RATIO = 0.5
+# At most this many synced options are lined up with the vocals in one run,
+# most confident first.
+MAX_TIMED_OPTIONS = 8
+# A run within this long of the last search reuses its options instead of
+# asking every source again (the add-time search runs minutes before).
+OPTIONS_FRESH_SECONDS = 600
 
 
 def _format_synced_lyrics_for_storage(content: str, min_confidence: float = 0.3) -> str:
@@ -66,12 +72,58 @@ def _build_alignment_attempts(
     max_remote_results: int = 3,
     rejected_keys: Collection[str] = (),
 ) -> list[dict]:
-    return build_alignment_attempts_for_song(
-        song,
-        include_remote=include_remote,
-        max_remote_results=max_remote_results,
-        rejected_keys=rejected_keys,
+    """The candidates to line up, most confident first.
+
+    With `include_remote` they're the song's lyrics options, after asking
+    every source (unless a search ran moments ago): see
+    services/lyrics_options.py. Without it (hand-picked lyrics, a timing-only
+    report) only the lyrics on screen are timed.
+    """
+    if not include_remote:
+        return build_alignment_attempts_for_song(
+            song,
+            include_remote=False,
+            max_remote_results=max_remote_results,
+            rejected_keys=rejected_keys,
+        )
+    return _attempts_from_options(song["id"])
+
+
+def _attempts_from_options(song_id: str, *, search: bool = True) -> list[dict]:
+    """Search for the song's lyrics options, store them and turn them into attempts."""
+    from datetime import timedelta, timezone
+
+    from sqlalchemy import func
+
+    from app.db.database import get_db_session
+    from app.db.models import LyricsOption
+    from app.repositories.song_repository import SongRepository
+    from app.services import lyrics_option_service as options_service
+
+    with get_db_session() as session:
+        song = SongRepository(session).fetch(song_id)
+        if song is None:
+            return []
+        query = options_service.song_search(song)
+        last_found = (
+            session.query(func.max(LyricsOption.found_at))
+            .filter(LyricsOption.song_id == song_id, LyricsOption.source != "stored")
+            .scalar()
+        )
+    if last_found is not None and last_found.tzinfo is None:
+        last_found = last_found.replace(tzinfo=timezone.utc)
+    fresh = last_found is not None and datetime.now(timezone.utc) - last_found < (
+        timedelta(seconds=OPTIONS_FRESH_SECONDS)
     )
+    found = options_service.search_options(query) if search and not fresh else []
+
+    with get_db_session() as session:
+        song = SongRepository(session).fetch(song_id)
+        if song is None:
+            return []
+        options = options_service.merge_found(session, song, found)
+        session.commit()
+        return options_service.attempts_from_options(options)
 
 
 def _format_synced_attempts(attempts: list[dict]) -> list[dict]:
@@ -228,6 +280,8 @@ def _persist_initial_lyrics_candidate(
 
         if persisted_plain_lyrics or persisted_synced_lyrics:
             mark_lyrics_not_transcript(song)
+            if candidate.get("option_id") is not None:
+                song.lyrics_option_id = candidate["option_id"]
             session.commit()
 
     return (persisted_plain_lyrics, persisted_synced_lyrics)
@@ -347,11 +401,14 @@ def store_offset_corrected_lrc(
     source: str,
     attempt_index: int,
     run_token: tuple | None = None,
+    min_score: float = MIN_ALIGNMENT_SCORE,
+    before_write: Callable[[], None] | None = None,
 ) -> dict[str, Any] | None:
     """Shift the LRC by `shift`, align it, and store both on the song.
 
-    Returns the alignment, or None when it scores below the gate or its words
-    don't read as the stored text (nothing is written then).
+    Returns the alignment, or None when it scores below `min_score` or its
+    words don't read as the stored text (nothing is written then).
+    `before_write` runs just before the write and can raise to stop it.
     """
     from app.db.database import get_db_session
     from app.services.lyrics_alignment import align_lyrics_to_vocals
@@ -365,7 +422,7 @@ def store_offset_corrected_lrc(
     result = align_lyrics_to_vocals(
         corrected_lrc, vocals_path, language=language, alignment_mode="offset_corrected"
     )
-    if not result or result["mean_score"] < MIN_ALIGNMENT_SCORE:
+    if not result or result["mean_score"] < min_score:
         log_lyrics_event(
             song_id,
             "lyrics_offset_realign_rejected",
@@ -380,6 +437,8 @@ def store_offset_corrected_lrc(
         return None
     result = fitted
 
+    if before_write is not None:
+        before_write()
     with get_db_session() as session:
         song = _fetch_song_for_write(session, song_id, run_token)
         if not song:
@@ -673,6 +732,11 @@ def _retime_from_asr(
     return None
 
 
+def _is_transcript_attempt(attempt: Mapping[str, Any]) -> bool:
+    """The attempt is the song's own AI transcript, stored as an option."""
+    return str(attempt.get("source", "")).startswith("transcript:")
+
+
 def _complete_retimed(
     song_id: str,
     retimed: dict[str, Any],
@@ -700,13 +764,16 @@ def _complete_retimed(
         status=JobStatus.COMPLETED,
         message=f"Lyrics timed from the vocals ({retimed['result']['word_count']} words)",
     )
-    return {
+    completed = {
         "status": "retimed",
         "song_id": song_id,
         "source": attempt["source"],
         "reason": reason,
         "retimed_by": retimed["asr_source"],
     }
+    if attempt.get("option_id") is not None:
+        completed["option_id"] = attempt["option_id"]
+    return completed
 
 
 def _run_asr_fallback(
@@ -840,6 +907,49 @@ def _load_song_lyrics_state(song_id: str) -> dict[str, Any] | None:
                 .all()
             ],
         }
+
+
+@celery.task(name="refresh_song_lyrics_options")
+def refresh_song_lyrics_options(song_id: str) -> dict:
+    """Search the title-search sources again under the song's new title or artist.
+
+    Their old results are dropped unless one is on screen. A song that isn't
+    hand-picked and has vocals is timed again, picking from the new options.
+    """
+    from app.db.database import get_db_session
+    from app.repositories.song_repository import SongRepository
+    from app.services import lyrics_option_service as options_service
+    from app.services.file_service import FileService
+    from app.services.lyrics_options import TITLE_SEARCH_SOURCES
+
+    from .lyrics_dispatch import enqueue_song_alignment
+
+    with get_db_session() as session:
+        song = SongRepository(session).fetch(song_id)
+        if song is None:
+            return {"status": "not_found", "song_id": song_id}
+        query = options_service.song_search(song)
+    found = options_service.search_options(query, TITLE_SEARCH_SOURCES)
+    with get_db_session() as session:
+        song = SongRepository(session).fetch(song_id)
+        if song is None:
+            return {"status": "not_found", "song_id": song_id}
+        options = options_service.merge_found(
+            session, song, found, prune_sources=TITLE_SEARCH_SOURCES
+        )
+        session.commit()
+        hand_picked = song.lyrics_hand_picked_at is not None
+        realign = (
+            not hand_picked and FileService().get_vocals_path(song_id, ".mp3").exists()
+        )
+        if realign:
+            enqueue_song_alignment(song, include_remote=True)
+    return {
+        "status": "refreshed",
+        "song_id": song_id,
+        "options": len(options),
+        "realigned": realign,
+    }
 
 
 @celery.task(name="prefetch_song_lyrics")
@@ -987,9 +1097,12 @@ def align_song_lyrics(
     include_remote: bool = True,
     source: Optional[str] = None,
     language: Optional[str] = None,
+    keep_working: bool = False,
 ) -> dict:
     """Run WhisperX forced alignment against vocals.mp3 and store word-level timings.
 
+    With `keep_working` (library runs), a song whose lyrics already work keeps
+    them: the other options are found and timed, ready to switch to.
     `language` overrides the song's stored language for this run. If a person
     saves or reports the lyrics while it runs, it stops before its next write
     (or notices once it's done) and queues a fresh run with the new state.
@@ -1016,6 +1129,7 @@ def align_song_lyrics(
                 source=source,
                 language=language,
                 run=run,
+                keep_working=keep_working,
             )
     except LyricsChangedDuringRun:
         log_lyrics_event(song_id, "lyrics_changed_during_run", stopped=True)
@@ -1039,11 +1153,13 @@ def align_song_lyrics(
         )
         raise
     else:
+        _sync_options_after_run(song_id, result)
         _record_report_outcomes(song_id, result, run.get("pending_reports", []))
         if "token" not in run or not _lyrics_changed_since(song_id, run["token"]):
             _save_word_timing_version(song_id, result)
             # The vocal range reads the lyrics' line times, so it waits for them.
             queue_vocal_range_if_ready(song_id)
+            _queue_shift_check(song_id, result)
             return result
         log_lyrics_event(
             song_id,
@@ -1058,8 +1174,8 @@ def align_song_lyrics(
     return result
 
 
-# Outcomes where the run never got to look at the song's lyrics and singing.
-_NOT_LOOKED_AT = {"no_audio", "not_found", "invalid_source"}
+# Outcomes where the run never timed the song's lyrics on screen.
+_NOT_LOOKED_AT = {"no_audio", "not_found", "invalid_source", "options_only"}
 
 
 def _save_word_timing_version(song_id: str, result: Mapping[str, Any]) -> None:
@@ -1160,6 +1276,308 @@ def _queue_fresh_run(
             )
 
 
+def _align_one_attempt(
+    song_id: str,
+    attempt: dict[str, Any],
+    *,
+    index: int,
+    total: int,
+    vocals_path: Path,
+    language: str,
+) -> Mapping[str, Any] | str | None:
+    """Line one synced candidate up with the vocals.
+
+    Returns the alignment, None when it gave no words, or "error" when it
+    raised (a full GPU is raised on, for the task to wait and retry).
+    """
+    source_type = attempt["source_type"]
+    source_label = attempt["source"]
+    attempt_started_at = perf_counter()
+    logger.info(
+        "align_song_lyrics: attempt %d/%d for song %s (source=%s)",
+        index,
+        total,
+        song_id,
+        source_label,
+    )
+    log_lyrics_event(
+        song_id,
+        "lyrics_attempt_started",
+        attempt_index=index,
+        attempt_total=total,
+        source=source_label,
+        source_type=source_type,
+        content_length=len(attempt["content"]),
+    )
+    try:
+        result = run_alignment_attempt(
+            attempt=attempt, vocals_path=vocals_path, language=language
+        )
+    except Exception as exc:
+        if is_cuda_out_of_memory(exc):
+            raise
+        log_lyrics_event(
+            song_id,
+            "lyrics_attempt_failed",
+            attempt_index=index,
+            source=source_label,
+            source_type=source_type,
+            elapsed_ms=round((perf_counter() - attempt_started_at) * 1000, 1),
+        )
+        logger.warning(
+            "align_song_lyrics: attempt failed for song %s (source=%s)",
+            song_id,
+            source_label,
+            exc_info=True,
+        )
+        return "error"
+
+    if not result:
+        log_lyrics_event(
+            song_id,
+            "lyrics_attempt_empty",
+            attempt_index=index,
+            source=source_label,
+            source_type=source_type,
+            elapsed_ms=round((perf_counter() - attempt_started_at) * 1000, 1),
+        )
+        logger.info(
+            "align_song_lyrics: no words returned for song %s (source=%s)",
+            song_id,
+            source_label,
+        )
+        if attempt.get("option_id") is not None:
+            _record_attempt_timing(song_id, attempt, None)
+        return None
+
+    log_lyrics_event(
+        song_id,
+        "lyrics_attempt_finished",
+        attempt_index=index,
+        source=source_label,
+        source_type=source_type,
+        elapsed_ms=round((perf_counter() - attempt_started_at) * 1000, 1),
+        word_count=result["word_count"],
+        line_count=result["line_count"],
+        mean_score=result["mean_score"],
+        confidence=attempt.get("confidence"),
+    )
+    return result
+
+
+def _record_attempt_timing(
+    song_id: str, attempt: dict[str, Any], result: Mapping[str, Any] | None
+) -> None:
+    """Keep an option's alignment on it, so switching to it later is instant."""
+    option_id = attempt.get("option_id")
+    if option_id is None:
+        return
+    from app.db.database import get_db_session
+    from app.services.lyrics_option_service import record_found_timing
+
+    try:
+        with get_db_session() as session:
+            record_found_timing(
+                session,
+                song_id,
+                option_id,
+                lrc=attempt["content"],
+                alignment=dict(result) if result else None,
+            )
+            session.commit()
+    except Exception:
+        logger.warning(
+            "Couldn't store the timing of lyrics option %s for song %s",
+            option_id,
+            song_id,
+            exc_info=True,
+        )
+
+
+def _timed_rank(attempt: Mapping[str, Any], result: Mapping[str, Any]) -> float:
+    """How an option that lined up ranks: its score, weighed with what was known before."""
+    from app.services.lyrics_confidence import timed_confidence
+
+    return timed_confidence(
+        prior=float(
+            attempt.get("found_confidence") or attempt.get("confidence") or 0.5
+        ),
+        score=float(result["mean_score"]),
+        matched_video=bool(attempt.get("matched_video")),
+    ).value
+
+
+def _lyrics_work(song_id: str) -> bool:
+    from app.db.database import get_db_session
+    from app.repositories.song_repository import SongRepository
+    from app.services.lyrics_repair import lyrics_work
+
+    with get_db_session() as session:
+        song = SongRepository(session).fetch(song_id)
+        return song is not None and lyrics_work(session, song)
+
+
+def _time_other_options(
+    song_id: str, attempts: list[dict], *, vocals_path: Path, language: str
+) -> dict[str, Any]:
+    """Time the options not on screen, so they can be switched to. The lyrics
+    on screen and their timing aren't touched."""
+    from app.db.database import get_db_session
+    from app.repositories.song_repository import SongRepository
+    from app.services.lyrics_alignment import shared_alignment_inputs
+
+    with get_db_session() as session:
+        song = SongRepository(session).fetch(song_id)
+        shown_id = song.lyrics_option_id if song is not None else None
+    others = [
+        attempt
+        for attempt in attempts
+        if attempt["source_type"] == "synced" and attempt.get("option_id") != shown_id
+    ][:MAX_TIMED_OPTIONS]
+    with shared_alignment_inputs():
+        for index, attempt in enumerate(others, 1):
+            result = _align_one_attempt(
+                song_id,
+                attempt,
+                index=index,
+                total=len(others),
+                vocals_path=vocals_path,
+                language=language,
+            )
+            if result is not None and not isinstance(result, str):
+                _record_attempt_timing(song_id, attempt, result)
+
+    log_lyrics_event(
+        song_id, "lyrics_task_completed", status="options_only", attempted=len(others)
+    )
+    _complete_lyrics_alignment_job(
+        song_id,
+        status=JobStatus.COMPLETED,
+        message="Other lyrics found; the ones on screen already work",
+    )
+    return {"status": "options_only", "song_id": song_id}
+
+
+def _store_known_shift(
+    song_id: str,
+    *,
+    attempt: dict[str, Any],
+    attempt_index: int,
+    found_score: float,
+    vocals_path: Path,
+    language: str,
+    run_token: tuple | None,
+) -> dict[str, Any] | None:
+    """Store the winner with the whole-song shift an earlier check found for it.
+
+    Without this, running a shifted song again would put its lyrics back out
+    of sync until the next check. The shift must still line up better than the
+    lyrics as found (the audio may have been replaced since). Returns
+    {"shift", "gain", "result"} when stored, else None.
+    """
+    from app.db.database import get_db_session
+    from app.repositories.lyrics_option_repository import LyricsOptionRepository
+    from app.services.lyrics_option_service import read_timing
+
+    option_id = attempt.get("option_id")
+    if option_id is None:
+        return None
+    with get_db_session() as session:
+        option = LyricsOptionRepository(session).get(
+            song_id, option_id, with_timing=True
+        )
+        timing = read_timing(option) if option is not None else {}
+    if not timing.get("shifted") or not timing.get("shift"):
+        return None
+
+    shift = float(timing["shift"])
+    result = store_offset_corrected_lrc(
+        song_id,
+        content=attempt["content"],
+        shift=shift,
+        vocals_path=vocals_path,
+        language=language,
+        source=attempt["source"],
+        attempt_index=attempt_index,
+        run_token=run_token,
+        min_score=max(MIN_ALIGNMENT_SCORE, found_score + MIN_OFFSET_GAIN),
+    )
+    if result is None:
+        return None
+    return {
+        "shift": shift,
+        "gain": result["mean_score"] - found_score,
+        "result": result,
+    }
+
+
+def _queue_shift_check(song_id: str, result: Mapping[str, Any]) -> None:
+    """Queue the whole-song shift check for lyrics a search found, now they're stored.
+
+    Not for a transcript, whose times come from this recording, or for lyrics
+    stored any other way (hand-picked, or re-timed from the recording).
+    """
+    if (
+        result.get("status") != "ok"
+        or result.get("option_id") is None
+        or _is_transcript_attempt(result)
+    ):
+        return
+    from .lyrics_dispatch import queue_lyrics_shift_check
+
+    queue_lyrics_shift_check(song_id)
+
+
+def _sync_options_after_run(song_id: str, result: Mapping[str, Any]) -> None:
+    """Point the song at the option now on screen, keeping that option's timing.
+
+    A run that stored an option says which; a shifted one keeps its shifted
+    timing beside the timing as found. Lyrics stored any other way (re-timed
+    from a transcript, the transcript itself, hand-picked lyrics re-timed)
+    are matched to an option by their words, or become one.
+    """
+    if result.get("status") not in {"ok", "offset_corrected", "retimed"}:
+        return
+    from app.db.database import get_db_session
+    from app.repositories.song_repository import SongRepository
+    from app.services import lyrics_option_service as options_service
+
+    try:
+        with get_db_session() as session:
+            song = SongRepository(session).fetch(song_id)
+            if song is None:
+                return
+            option_id = result.get("option_id")
+            if result.get("status") == "retimed":
+                # Its words, timed from the recording: that timing becomes the option's.
+                if option_id is not None:
+                    song.lyrics_option_id = option_id
+                options_service.capture_current_option(session, song)
+            elif option_id is None:
+                options_service.capture_current_option(session, song)
+            else:
+                song.lyrics_option_id = option_id
+                payload = options_service._stored_alignment(song)
+                lrc = cast(Optional[str], song.synced_lyrics)
+                if result.get("offset") is not None and payload and lrc:
+                    options_service.record_shifted_timing(
+                        session,
+                        song_id,
+                        option_id,
+                        shift=float(result["offset"]),
+                        gain=float(result.get("gain") or 0.0),
+                        lrc=lrc,
+                        alignment=payload,
+                    )
+            session.commit()
+    except Exception:
+        logger.warning(
+            "Couldn't record the lyrics option on screen for song %s",
+            song_id,
+            exc_info=True,
+        )
+
+
 def _align_song_lyrics(
     song_id: str,
     *,
@@ -1167,6 +1585,7 @@ def _align_song_lyrics(
     source: Optional[str],
     language: Optional[str],
     run: dict[str, Any],
+    keep_working: bool = False,
 ) -> dict:
     logger.info("[PIPELINE] align_song_lyrics starting for song %s", song_id)
     from app.config import get_config
@@ -1252,6 +1671,7 @@ def _align_song_lyrics(
     retime_only = pending_kinds == {"timing"}
     if retime_only:
         include_remote = False
+    keep_shown = keep_working and include_remote and _lyrics_work(song_id)
 
     log_lyrics_event(
         song_id,
@@ -1313,7 +1733,7 @@ def _align_song_lyrics(
         language=language,
     )
 
-    initial_lyrics_attempt = select_initial_lyrics(attempts)
+    initial_lyrics_attempt = None if keep_shown else select_initial_lyrics(attempts)
     if initial_lyrics_attempt:
         immediate_persist_started_at = perf_counter()
         persisted_plain_lyrics, persisted_synced_lyrics = (
@@ -1417,6 +1837,11 @@ def _align_song_lyrics(
         )
         return {"status": "retime_failed", "song_id": song_id}
 
+    if keep_shown:
+        return _time_other_options(
+            song_id, attempts, vocals_path=vocals_path, language=language
+        )
+
     # Plain lyrics have no timestamps for WhisperX to search around, so forcing
     # them onto the audio puts words in made-up places. They're timed from an
     # ASR transcript instead, and show untimed if that doesn't work.
@@ -1455,162 +1880,210 @@ def _align_song_lyrics(
         )
         return {"status": "plain_only", "song_id": song_id}
 
+    # The song's own AI transcript is synced, so it would win here over real
+    # lyrics a source found as plain text, which never reach the loop below.
+    # Those are timed from the recording first; the transcript stays only if
+    # none of them fits the singing.
+    if all(_is_transcript_attempt(attempt) for attempt in synced_attempts):
+        found_plain = [
+            attempt
+            for attempt in attempts
+            if attempt["source_type"] == "plain" and not _is_transcript_attempt(attempt)
+        ]
+        if found_plain:
+            log_lyrics_event(
+                song_id, "lyrics_plain_over_transcript", attempt_count=len(found_plain)
+            )
+            retimed = _retime_from_asr(
+                song_id,
+                found_plain,
+                vocals_path=vocals_path,
+                language=language,
+                reason="plain_over_transcript",
+                run_token=run_token,
+            )
+            if retimed:
+                return _complete_retimed(
+                    song_id,
+                    retimed,
+                    reason="plain_over_transcript",
+                    task_started_at=task_started_at,
+                    queue_wait_ms=queue_wait_ms,
+                )
+
     best_result = None
     best_attempt = None
     best_attempt_index = 0
     align_error_count = 0
+    # (index, attempt, result) of every option that lined up.
+    timed: list[tuple[int, dict[str, Any], Mapping[str, Any]]] = []
+    timed_attempts = synced_attempts[:MAX_TIMED_OPTIONS]
 
-    for idx, attempt in enumerate(synced_attempts):
-        source_type = attempt["source_type"]
-        source_label = attempt["source"]
-        attempt_started_at = perf_counter()
-        logger.info(
-            "align_song_lyrics: attempt %d/%d for song %s (source=%s)",
-            idx + 1,
-            len(synced_attempts),
-            song_id,
-            source_label,
-        )
-        log_lyrics_event(
-            song_id,
-            "lyrics_attempt_started",
-            attempt_index=idx + 1,
-            attempt_total=len(synced_attempts),
-            source=source_label,
-            source_type=source_type,
-            content_length=len(attempt["content"]),
-        )
+    from app.services.lyrics_alignment import shared_alignment_inputs
 
-        try:
-            result = run_alignment_attempt(
-                attempt=attempt,
+    with shared_alignment_inputs():
+        for idx, attempt in enumerate(timed_attempts):
+            result = _align_one_attempt(
+                song_id,
+                attempt,
+                index=idx + 1,
+                total=len(timed_attempts),
                 vocals_path=vocals_path,
                 language=language,
             )
-        except Exception as exc:
-            if is_cuda_out_of_memory(exc):
-                raise
-            align_error_count += 1
-            log_lyrics_event(
+            if result is None:
+                continue
+            if isinstance(result, str):
+                align_error_count += 1
+                continue
+            timed.append((idx + 1, attempt, result))
+            _record_attempt_timing(song_id, attempt, result)
+            if not best_result or result["mean_score"] > best_result["mean_score"]:
+                best_result = result
+                best_attempt = attempt
+                best_attempt_index = idx + 1
+
+        # The most confident option that passes goes on screen, not the
+        # first: every option's alignment score and what was known before
+        # (source, length, matched to the video) are weighed together.
+        passing = [
+            entry for entry in timed if entry[2]["mean_score"] >= MIN_ALIGNMENT_SCORE
+        ]
+        passing.sort(key=lambda entry: _timed_rank(entry[1], entry[2]), reverse=True)
+
+        # A whole-song shift found before is kept. Looking for a new one takes
+        # about 25 alignments, so that waits until these lyrics are stored
+        # (_queue_shift_check).
+        if passing:
+            idx, attempt, result = passing[0]
+            shifted = _store_known_shift(
                 song_id,
-                "lyrics_attempt_failed",
-                attempt_index=idx + 1,
-                source=source_label,
-                source_type=source_type,
-                elapsed_ms=round((perf_counter() - attempt_started_at) * 1000, 1),
+                attempt=attempt,
+                attempt_index=idx,
+                found_score=float(result["mean_score"]),
+                vocals_path=vocals_path,
+                language=language,
+                run_token=run_token,
             )
-            logger.warning(
-                "align_song_lyrics: attempt failed for song %s (source=%s)",
-                song_id,
-                source_label,
-                exc_info=True,
-            )
+            if shifted:
+                log_lyrics_event(
+                    song_id,
+                    "lyrics_task_completed",
+                    status="offset_corrected",
+                    source=attempt["source"],
+                    source_type=attempt["source_type"],
+                    offset=shifted["shift"],
+                    baseline_score=result["mean_score"],
+                    best_score=shifted["result"]["mean_score"],
+                    attempted=len(timed_attempts),
+                    errors=align_error_count,
+                    total_elapsed_ms=round(
+                        (perf_counter() - task_started_at) * 1000, 1
+                    ),
+                    queue_wait_ms=queue_wait_ms,
+                )
+                _complete_lyrics_alignment_job(
+                    song_id,
+                    status=JobStatus.COMPLETED,
+                    message=(
+                        f"Lyrics ready, shifted {shifted['shift']:+.1f}s to match the vocals"
+                        f" ({shifted['result']['word_count']} words)"
+                    ),
+                )
+                return {
+                    "status": "offset_corrected",
+                    "song_id": song_id,
+                    "offset": shifted["shift"],
+                    "gain": shifted["gain"],
+                    "source": attempt["source"],
+                    "option_id": attempt.get("option_id"),
+                    "attempted": len(timed_attempts),
+                    "errors": align_error_count,
+                }
+
+    for idx, attempt, result in passing:
+        source_type = attempt["source_type"]
+        source_label = attempt["source"]
+        fitted = _fit_words_to_lyrics(
+            song_id, result, content=attempt["content"], source=source_label
+        )
+        if fitted is None:
             continue
 
-        if not result:
-            log_lyrics_event(
-                song_id,
-                "lyrics_attempt_empty",
-                attempt_index=idx + 1,
-                source=source_label,
-                source_type=source_type,
-                elapsed_ms=round((perf_counter() - attempt_started_at) * 1000, 1),
-            )
-            logger.info(
-                "align_song_lyrics: no words returned for song %s (source=%s)",
-                song_id,
-                source_label,
-            )
-            continue
+        persist_started_at = perf_counter()
+        with get_db_session() as session:
+            song = _fetch_song_for_write(session, song_id, run_token)
+            if not song:
+                return {"status": "not_found", "song_id": song_id}
 
-        if not best_result or result["mean_score"] > best_result["mean_score"]:
-            best_result = result
-            best_attempt = attempt
-            best_attempt_index = idx + 1
+            # The words index into this candidate's text, so its text is
+            # stored with them, replacing whatever was there before.
+            stored_lyrics, payload = _with_long_lines_split(
+                attempt["content"],
+                _build_word_sync_payload(
+                    fitted,
+                    source_type=source_type,
+                    source=source_label,
+                    attempt_index=idx,
+                ),
+            )
+            should_persist_synced_lyrics = song.synced_lyrics != stored_lyrics
+            song.synced_lyrics = stored_lyrics
+            song.word_synced_lyrics = json.dumps(payload)
+            mark_lyrics_from_source(song, source_label)
+            if attempt.get("option_id") is not None:
+                song.lyrics_option_id = attempt["option_id"]
 
+            session.commit()
+
+        persist_elapsed_ms = round((perf_counter() - persist_started_at) * 1000, 1)
         log_lyrics_event(
             song_id,
-            "lyrics_attempt_finished",
-            attempt_index=idx + 1,
+            "lyrics_persisted",
+            attempt_index=idx,
             source=source_label,
             source_type=source_type,
-            elapsed_ms=round((perf_counter() - attempt_started_at) * 1000, 1),
+            persist_elapsed_ms=persist_elapsed_ms,
+            total_elapsed_ms=round((perf_counter() - task_started_at) * 1000, 1),
             word_count=result["word_count"],
             line_count=result["line_count"],
             mean_score=result["mean_score"],
+            persisted_synced_lyrics=should_persist_synced_lyrics,
+            attempted=len(timed_attempts),
         )
 
-        if result["mean_score"] >= MIN_ALIGNMENT_SCORE:
-            fitted = _fit_words_to_lyrics(
-                song_id, result, content=attempt["content"], source=source_label
-            )
-            if fitted is None:
-                continue
-
-            persist_started_at = perf_counter()
-            with get_db_session() as session:
-                song = _fetch_song_for_write(session, song_id, run_token)
-                if not song:
-                    return {"status": "not_found", "song_id": song_id}
-
-                # The words index into this candidate's text, so its text is
-                # stored with them, replacing whatever was there before.
-                stored_lyrics, payload = _with_long_lines_split(
-                    attempt["content"],
-                    _build_word_sync_payload(
-                        fitted,
-                        source_type=source_type,
-                        source=source_label,
-                        attempt_index=idx + 1,
-                    ),
-                )
-                should_persist_synced_lyrics = song.synced_lyrics != stored_lyrics
-                song.synced_lyrics = stored_lyrics
-                song.word_synced_lyrics = json.dumps(payload)
-                mark_lyrics_from_source(song, source_label)
-
-                session.commit()
-
-            persist_elapsed_ms = round((perf_counter() - persist_started_at) * 1000, 1)
-            log_lyrics_event(
-                song_id,
-                "lyrics_persisted",
-                attempt_index=idx + 1,
-                source=source_label,
-                source_type=source_type,
-                persist_elapsed_ms=persist_elapsed_ms,
-                total_elapsed_ms=round((perf_counter() - task_started_at) * 1000, 1),
-                word_count=result["word_count"],
-                line_count=result["line_count"],
-                mean_score=result["mean_score"],
-                persisted_synced_lyrics=should_persist_synced_lyrics,
-            )
-
-            logger.info(
-                "align_song_lyrics: stored %d words (mean_score=%.3f, source=%s) for song %s",
-                result["word_count"],
-                result["mean_score"],
-                source_label,
-                song_id,
-            )
-            _complete_lyrics_alignment_job(
-                song_id,
-                status=JobStatus.COMPLETED,
-                message=(
-                    "Lyrics ready"
-                    f" ({result['word_count']} words, {perf_counter() - task_started_at:.1f}s)"
-                ),
-            )
-            log_lyrics_event(
-                song_id,
-                "lyrics_task_completed",
-                status="ok",
-                source=source_label,
-                source_type=source_type,
-                total_elapsed_ms=round((perf_counter() - task_started_at) * 1000, 1),
-                queue_wait_ms=queue_wait_ms,
-            )
-            return {"status": "ok", "song_id": song_id, "source": source_label}
+        logger.info(
+            "align_song_lyrics: stored %d words (mean_score=%.3f, source=%s) for song %s",
+            result["word_count"],
+            result["mean_score"],
+            source_label,
+            song_id,
+        )
+        _complete_lyrics_alignment_job(
+            song_id,
+            status=JobStatus.COMPLETED,
+            message=(
+                "Lyrics ready"
+                f" ({result['word_count']} words, {perf_counter() - task_started_at:.1f}s)"
+            ),
+        )
+        log_lyrics_event(
+            song_id,
+            "lyrics_task_completed",
+            status="ok",
+            source=source_label,
+            source_type=source_type,
+            total_elapsed_ms=round((perf_counter() - task_started_at) * 1000, 1),
+            queue_wait_ms=queue_wait_ms,
+        )
+        stored_result: dict[str, Any] = {
+            "status": "ok",
+            "song_id": song_id,
+            "source": source_label,
+        }
+        if attempt.get("option_id") is not None:
+            stored_result["option_id"] = attempt["option_id"]
+        return stored_result
 
     if best_result and best_attempt:
         logger.info(
@@ -1657,6 +2130,8 @@ def _align_song_lyrics(
                 "status": "offset_corrected",
                 "song_id": song_id,
                 "offset": sweep["shift"],
+                "gain": sweep["gain"],
+                "option_id": best_attempt.get("option_id"),
                 "source": best_attempt["source"],
                 "attempted": len(synced_attempts),
                 "errors": align_error_count,
