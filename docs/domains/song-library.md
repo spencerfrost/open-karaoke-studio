@@ -718,14 +718,15 @@ Failed songs, background jobs and the overview are the admin dashboard's own pag
 
 | What | Where | Notes |
 |---|---|---|
-| `useUpdateSongMetadata`, `useUpdateYoutubeMetadata`, `useRichSongMetadata`, `useReprocessAllSongs`, `useSongStatus`, `uploadSong`, `getAudioUrl`, `downloadVocals/Instrumental/Original`, `fetchAudioBuffer` | [useSongs.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/hooks/api/useSongs.ts) | No callers. Several hit endpoints that don't exist: `/api/status/{id}`, `/api/songs/upload`, `/api/songs/reprocess-all`, `?include_metadata=true` |
+| `useUpdateSongMetadata`, `useUpdateYoutubeMetadata`, `useRichSongMetadata`, `useReprocessAllSongs`, `useSongStatus`, `getAudioUrl`, `downloadVocals/Instrumental/Original`, `fetchAudioBuffer` | [useSongs.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/hooks/api/useSongs.ts) | No callers. Several hit endpoints that don't exist: `/api/status/{id}`, `/api/songs/reprocess-all`, `?include_metadata=true` |
 | `useSongsStore` | [stores/useSongsStore.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/stores/useSongsStore.ts) | No importers |
 | `MetadataEditForm`, `upload/LyricsTab` | `features/songs/components/` | No importers (the live lyrics tab is `song-details/tabs/LyricsTab.tsx`) |
 
 ## Cross-references
 
 - **Download, separation, and the dispatch points for every enrichment task** — [ingestion-pipeline.md](ingestion-pipeline.md). The replace-from-YouTube / replace-upload
-  flows (`validate-*-replacement` runs an AcoustID comparison first) restart that pipeline.
+  flows (`validate-*-replacement` runs an AcoustID comparison first) restart that pipeline, and
+  the admin "Upload a song" page (`POST /api/songs/from-upload`) adds a song through it.
 - **Lyrics columns, `LyricsTab`, `LyricsFetchDialog`, `PasteLyricsDialog`, the lyrics reports
   page** — [lyrics-system.md](lyrics-system.md).
 - **`QueueSingerDialog`, `RosterPicker`, `useSongActions`' queue calls** — [sessions-realtime.md](sessions-realtime.md).

@@ -228,10 +228,10 @@ export const uploadFile = async <T>(
   });
 
   if (!response.ok) {
+    handleUnauthorized(response);
     let errorMessage = `HTTP error! Status: ${response.status}`;
     try {
-      const errorData: { message?: string } = await response.json();
-      errorMessage = errorData?.message || errorMessage;
+      errorMessage = extractErrorMessage(await response.json(), errorMessage);
     } catch (jsonError: unknown) {
       logger.error("Error parsing error response:", jsonError);
     }

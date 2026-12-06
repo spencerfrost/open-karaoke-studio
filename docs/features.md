@@ -139,7 +139,28 @@ How it works: [Song & Library Metadata](/domains/song-library).
 
 **Known Limitations:**
 - No progress feedback for very long downloads (large files)
-- No way to add a new song by uploading a file. Upload only replaces the audio of an existing song
+
+---
+
+### Upload a Song
+**As an admin, I want to add a song from an MP3** so I can sing one that isn't on YouTube.
+
+**Features:**
+- "Upload a song" in the admin area: an MP3, the song title and the artist
+- The song goes through the same processing as one from YouTube: vocal separation, artwork,
+  AcoustID, lyrics
+- A song already in the songbook is turned away; one that failed before gets the new file instead
+  of a duplicate
+
+**Status:** ✅ Working
+
+**Key Files:**
+- [AdminUploadSongPage.tsx](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/admin/AdminUploadSongPage.tsx) - The upload form
+- [song_intake_service.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/song_intake_service.py) - `add_song_from_upload`
+
+**Known Limitations:**
+- MP3 only; convert other formats first
+- Admins only
 
 ---
 

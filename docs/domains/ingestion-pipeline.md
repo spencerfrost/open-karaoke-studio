@@ -79,7 +79,8 @@ job it learns by polling the API process, which reads the `jobs` table. See
 | `GET /api/youtube-music/search`, `/suggestions`, `/artist/{id}`, `/artist/{id}/songs`, `/album/{id}/tracks` | host **or** session member, rate limited per IP | `ytmusicapi` browse, in FastAPI's threadpool. Each song carries `library`: ready, processing, or failed (the only copy; adding restarts it), matched by `video_id` or artist + title in two queries per list. `502` when YouTube Music fails |
 | `POST /api/songs/{id}/replace-youtube` | admin | Re-ingest an existing song from a different video (same `download_and_process_async` path) |
 | `POST /api/songs/{id}/retry` | host or session member | Restart a **failed** song from its own `video_id` (409 for any other status) |
-| `POST /api/songs/{id}/replace-upload` | admin | Upload an MP3 for an existing song, queues `process_audio_job` |
+| `POST /api/songs/from-upload` | admin | Add a song from an MP3, for one that isn't on YouTube (the admin "Upload a song" page). Matches the library by artist + title like a YouTube add: `409` for a working copy, a failed copy gets the file. Saves `original.mp3`, queues `process_audio_job`, broadcasts `job_created` at `separate`. `400` for a file that isn't an MP3 |
+| `POST /api/songs/{id}/replace-upload` | admin | Upload an MP3 for an existing song, queues `process_audio_job`. `400` for a file that isn't an MP3 |
 | `POST /api/songs/{id}/reprocess` | admin | Re-separate the song's existing `original.mp3` with another engine, queues `process_audio_job` |
 | `GET /api/jobs`, `/api/jobs/status`, `/api/jobs/{id}` | admin | Read job state |
 | `POST /api/jobs/{id}/cancel` | admin | Revokes the Celery task (`SIGTERM`) and marks the job cancelled |
@@ -88,12 +89,12 @@ Files: [api/youtube.py](https://github.com/spencerfrost/open-karaoke-studio/blob
 [api/youtube_music.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/youtube_music.py),
 [api/jobs.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/jobs.py).
 
-::: warning There is no plain "upload a new song" endpoint
-`process_audio_job` exists and works, but its only live callers are
-`POST /api/songs/{id}/replace-upload` and `POST /api/songs/{id}/reprocess`, which both require a
-song that already exists. The frontend
-has no upload UI wired to it — see [Dead code](#dead-code-and-known-debt).
-:::
+An upload has no download step: `queue_uploaded_audio` in
+[song_intake_service.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/song_intake_service.py)
+writes the file to `original.mp3` and creates the job at `separate`, and `process_audio_job` sends
+the same enrichment tasks the YouTube flow sends after its download. Only MP3s are taken, since
+everything downstream reads `original.mp3`. An uploaded song has no `video_id`, so retry and the
+audio-source upgrade skip it; replace-upload is how to give it new audio.
 
 ## One song's journey
 
@@ -705,11 +706,6 @@ still surfaces, because its row is kept with the error.
 
 ## Dead code and known debt
 
-- **[services/uploadService.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/services/uploadService.ts) is entirely
-  unreferenced.** Nothing imports `useUploadAndProcessAudio`, `useProcessYouTubeVideo`,
-  `useCancelProcessing`, or `useDismissJob`. Two of the endpoints it calls **do not exist** on the
-  backend: `POST /api/process-youtube` and `POST /api/jobs/{id}/dismiss`. Treat the whole file as
-  stale; don't use it as a reference for how uploads work.
 - **`jobs/jobs.py` is a compatibility shim.** It re-exports everything from the split task
   modules and keeps duplicate copies of `select_and_run_separation_engine` /
   `run_separation_with_fallback` that shadow the real ones in `jobs/separation.py`. The live code

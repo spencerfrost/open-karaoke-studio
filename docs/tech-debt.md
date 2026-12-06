@@ -354,8 +354,8 @@ The overwrite comes from how `JobRepository` saves:
 - every save also runs a SQLite-only `force_db_sync`, re-reads the row to "verify" the commit,
   and publishes a job event nobody acts on.
 
-**Impact:** LOW today — no screen calls `POST /api/jobs/{id}/cancel` (the `uploadService.ts`
-hook for it is unused), so only a direct API call hits this. Fix it before a Cancel button is
+**Impact:** LOW today — no screen calls `POST /api/jobs/{id}/cancel`, so only a direct API
+call hits this. Fix it before a Cancel button is
 added: as things stand, the job would look cancelled while the GPU stays busy and the song still
 lands in the library.
 

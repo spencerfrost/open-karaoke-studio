@@ -1,5 +1,5 @@
 """
-Adding songs from YouTube: what's already in the library, and adding one.
+Adding songs: from YouTube, or from an MP3 an admin uploads.
 
 The add-song flow shows each YouTube Music result with its library state and
 adds one in a single request. Both sides use the same matching rule, so the
@@ -10,12 +10,18 @@ button a guest sees and what the add does always agree:
 - A working copy (processed or still processing) means the song is there.
 - A failed copy, when it's the only one, is restarted instead of adding a
   duplicate beside it.
+
+An upload is for the rare song that isn't on YouTube. It follows the same
+artist-and-title rule, and its job starts at separation since the audio is
+already there.
 """
 
 import logging
+import shutil
 import uuid
 from dataclasses import dataclass
-from typing import Any, Dict, List, Literal, Optional
+from datetime import datetime, timezone
+from typing import Any, BinaryIO, Dict, List, Literal, Optional
 
 from fastapi import HTTPException
 from sqlalchemy import func, tuple_
@@ -189,31 +195,7 @@ def restart_youtube_processing(
     same source) and adding a song whose only copy failed. Returns the new job
     id; 409 if the song already has a job.
     """
-    from app.repositories import JobRepository
-
-    active_jobs = JobRepository().get_in_flight_jobs()
-    if any(j.song_id == song_id for j in active_jobs):
-        raise HTTPException(status_code=409, detail="Song is already being processed")
-
-    song_repo.update(
-        song_id,
-        status="processing",
-        error_message=None,
-        video_id=video_id,
-        acoustid_fingerprint_status="not_checked",
-        acoustid_score=None,
-        musicbrainz_recording_id=None,
-        acoustid_suggested_recording_id=None,
-        acoustid_suggested_title=None,
-        acoustid_suggested_artist=None,
-        vocal_range_low=None,
-        vocal_range_high=None,
-        loudness_lufs=None,
-        true_peak_dbtp=None,
-        gain_db=None,
-        engine_type=None,
-    )
-
+    reset_for_new_audio(song_repo, song_id, video_id=video_id)
     FileService().delete_song_files(song_id)
 
     return queue_youtube_download(
@@ -227,6 +209,96 @@ def restart_youtube_processing(
     )
 
 
+def reset_for_new_audio(
+    song_repo: SongRepository, song_id: str, **changes: Any
+) -> None:
+    """Mark a song as processing and clear what came from its old audio.
+
+    409 if the song already has a job. `changes` are further fields to set,
+    such as a new video id.
+    """
+    from app.repositories import JobRepository
+
+    active_jobs = JobRepository().get_in_flight_jobs()
+    if any(j.song_id == song_id for j in active_jobs):
+        raise HTTPException(status_code=409, detail="Song is already being processed")
+
+    song_repo.update(
+        song_id,
+        status="processing",
+        error_message=None,
+        acoustid_fingerprint_status="not_checked",
+        acoustid_score=None,
+        musicbrainz_recording_id=None,
+        acoustid_suggested_recording_id=None,
+        acoustid_suggested_title=None,
+        acoustid_suggested_artist=None,
+        vocal_range_low=None,
+        vocal_range_high=None,
+        loudness_lufs=None,
+        true_peak_dbtp=None,
+        gain_db=None,
+        engine_type=None,
+        **changes,
+    )
+
+
+def check_mp3_upload(filename: Optional[str]) -> None:
+    """400 unless the uploaded file is an MP3.
+
+    The pipeline reads the song's audio from original.mp3, so other formats
+    are turned away rather than saved under that name.
+    """
+    if not (filename or "").lower().endswith(".mp3"):
+        raise HTTPException(status_code=400, detail="The file must be an MP3")
+
+
+def queue_uploaded_audio(
+    *,
+    song_id: str,
+    audio: BinaryIO,
+    title: str,
+    artist: str,
+    engine_type: str,
+    status_message: str,
+) -> str:
+    """Save an uploaded MP3 as the song's original.mp3 and queue its processing.
+
+    The job starts at separation; returns its id.
+    """
+    from app.db.models import Job, JobStatus
+    from app.jobs.celery_app import celery
+    from app.repositories import JobRepository
+
+    song_dir = FileService().get_song_directory(song_id)
+    song_dir.mkdir(parents=True, exist_ok=True)
+    with open(song_dir / "original.mp3", "wb") as dest:
+        shutil.copyfileobj(audio, dest)
+
+    job_repository = JobRepository()
+    job = Job(
+        id=str(uuid.uuid4()),
+        filename="original.mp3",
+        status=JobStatus.PENDING,
+        step=JobStep.SEPARATE,
+        status_message=status_message,
+        progress=0,
+        song_id=song_id,
+        title=title,
+        artist=artist,
+        engine_type=engine_type,
+        created_at=datetime.now(timezone.utc),
+    )
+    job_repository.create(job)
+
+    task = celery.send_task("process_audio_job", args=[job.id, engine_type])
+    job.task_id = task.id
+    job_repository.update(job)
+
+    logger.info("Queued uploaded audio for song %s, job %s", song_id, job.id)
+    return job.id
+
+
 def job_created_event(
     *,
     job_id: str,
@@ -234,13 +306,14 @@ def job_created_event(
     artist: Optional[str],
     title: Optional[str],
     session_id: Optional[str],
+    step: JobStep = JobStep.DOWNLOAD,
 ) -> Dict[str, Any]:
-    """The job a `job_created` broadcast carries for a newly queued download."""
+    """The job a `job_created` broadcast carries for a newly queued job."""
     return {
         "id": job_id,
         "song_id": song_id,
         "status": "pending",
-        "step": JobStep.DOWNLOAD.value,
+        "step": step.value,
         "progress": 0,
         "artist": artist,
         "title": title,
@@ -254,7 +327,7 @@ def job_created_event(
 
 
 @dataclass
-class YouTubeAdd:
+class SongAdd:
     """What adding a song did: the song it's on, its job, and the broadcast."""
 
     song_id: str
@@ -274,7 +347,7 @@ def add_song_from_youtube(
     duration: Optional[float] = None,
     source: str = "youtube_music",
     engine_type: str = "three_track",
-) -> YouTubeAdd:
+) -> SongAdd:
     """Add a YouTube song to the library and queue its processing.
 
     `artists` is the result's artist list ({name, id}), primary first; the
@@ -343,7 +416,7 @@ def add_song_from_youtube(
             user_id=user_id,
         )
 
-    return YouTubeAdd(
+    return SongAdd(
         song_id=song_id,
         job_id=job_id,
         restarted=entry is not None,
@@ -353,5 +426,68 @@ def add_song_from_youtube(
             artist=artist,
             title=title,
             session_id=session_id,
+        ),
+    )
+
+
+def add_song_from_upload(
+    db: Session,
+    *,
+    audio: BinaryIO,
+    filename: Optional[str],
+    title: str,
+    artist: str,
+    engine_type: str = "three_track",
+) -> SongAdd:
+    """Add a song from an uploaded MP3 and queue its processing.
+
+    Admin only, for songs that aren't on YouTube. Matches the library by
+    artist and title like a YouTube add: 409 when a working copy is there,
+    and a failed copy gets the upload instead of a duplicate beside it.
+    """
+    check_mp3_upload(filename)
+    title = title.strip()
+    artist = artist.strip()
+    if not title or not artist:
+        raise HTTPException(status_code=422, detail="A title and an artist are needed")
+
+    candidate: Dict[str, Any] = {"title": title, "artists": [{"name": artist}]}
+    attach_library_entries(db, [candidate])
+    entry = candidate["library"]
+
+    if entry and entry["status"] != "failed":
+        raise HTTPException(
+            status_code=409, detail="This song is already in the songbook"
+        )
+
+    if entry:
+        song_id = entry["songId"]
+        logger.info("Uploaded audio replaces failed song %s", song_id)
+        reset_for_new_audio(SongRepository(db), song_id)
+    else:
+        song = create_song_record(
+            db, {"title": title, "artist": artist, "source": "upload"}
+        )
+        song_id = str(song.id)
+
+    job_id = queue_uploaded_audio(
+        song_id=song_id,
+        audio=audio,
+        title=title,
+        artist=artist,
+        engine_type=engine_type,
+        status_message="Queued for processing from an uploaded file",
+    )
+    return SongAdd(
+        song_id=song_id,
+        job_id=job_id,
+        restarted=entry is not None,
+        event=job_created_event(
+            job_id=job_id,
+            song_id=song_id,
+            artist=artist,
+            title=title,
+            session_id=None,
+            step=JobStep.SEPARATE,
         ),
     )

@@ -179,6 +179,13 @@ class SongUpdateRequest(BaseModel):
         return v.strip() if v else v
 
 
+class SongFromUploadResponse(BaseModel):
+    songId: str
+    jobId: str
+    # True when the upload went to the song's failed copy instead of a new one
+    restarted: bool
+
+
 class SongReprocessRequest(BaseModel):
     """Request model for reprocessing a song with a different engine"""
 

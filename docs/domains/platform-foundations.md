@@ -431,10 +431,9 @@ flowchart LR
     subgraph Old["services/api.ts · 2 importers"]
         AR["apiRequest"]
         PL["generateSessionPlaylist<br/>getSessionPlaylist"]
-        UF2["uploadFile (unused)"]
         DF2["downloadFile (unused)"]
     end
-    Raw["~40 direct calls<br/><i>sessionStore, useSongs, usePlaybackStateStore,<br/>uploadService, useKaraokeQueue, …</i>"]
+    Raw["~40 direct calls<br/><i>sessionStore, useSongs, usePlaybackStateStore,<br/>useKaraokeQueue, …</i>"]
     AF["lib/apiFetch.ts<br/>apiFetch()"]
 
     G & S --> H & X & UA
@@ -594,8 +593,6 @@ shows up as generic errors from those calls, not as "Session expired".
 
 ### Smaller things
 
-- `useApi.uploadFile` doesn't call `handleUnauthorized` and reads only `message` from the error
-  body, so an `HTTPException`'s `detail` is replaced by "HTTP error! Status: …".
 - The comment on `downloadFile` in `services/api.ts` says track downloads need a bearer token.
   `GET /api/songs/{id}/download/{track}` is public, so `<audio>` elements can load it.
 - `register` and `login` return 500 with the raw exception text for unexpected errors.
@@ -605,8 +602,7 @@ shows up as generic errors from those calls, not as "Session expired".
 
 - `auth_service.authenticate_user()`: no callers. `login_user` does the same lookup inline.
 - `User.theme` and `User.color` columns: nothing reads or writes them.
-- `services/api.ts` `uploadFile` and `downloadFile`: no importers. Uploads use
-  `useApi.uploadFile`.
+- `services/api.ts` `downloadFile`: no importers.
 - `useSongs` `downloadVocals` / `downloadInstrumental` / `downloadOriginal` and their private
   `downloadFile`: no callers, and it sends `POST` to a `GET` route, so it would 405.
 

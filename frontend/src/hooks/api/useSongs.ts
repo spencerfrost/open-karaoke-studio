@@ -5,7 +5,6 @@ import {
   getAuthHeaders,
   useApiQuery,
   useApiMutation,
-  uploadFile,
   handleUnauthorized,
 } from "./useApi";
 import { Song, SongProcessingStatus } from "../../types/Song";
@@ -574,16 +573,6 @@ export function useSongs() {
   );
 
   /**
-   * Upload a song file for processing
-   */
-  const uploadSong = useCallback(
-    async (file: File, metadata?: Record<string, unknown>) => {
-      return uploadFile<Song>("songs/upload", file, metadata);
-    },
-    [],
-  );
-
-  /**
    * Download vocal track
    */
   const downloadVocals = useCallback(
@@ -646,7 +635,6 @@ export function useSongs() {
     // Utility functions
     fetchSong,
     getAudioUrl,
-    uploadSong,
     downloadVocals,
     downloadInstrumental,
     downloadOriginal,

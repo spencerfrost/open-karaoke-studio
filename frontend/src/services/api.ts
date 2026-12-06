@@ -68,48 +68,6 @@ export async function apiRequest<T>(
   }
 }
 
-/**
- * File upload function
- */
-export async function uploadFile<T>(
-  endpoint: string,
-  file: File,
-  additionalData?: Record<string, unknown>,
-): Promise<ApiResponse<T>> {
-  try {
-    const formData = new FormData();
-    formData.append("audio_file", file);
-
-    if (additionalData) {
-      Object.entries(additionalData).forEach(([key, value]) => {
-        formData.append(key, String(value));
-      });
-    }
-
-    const response = await apiFetch(`${endpoint}`, {
-      method: "POST",
-      body: formData,
-      credentials: "include",
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      const errorMessage =
-        data.error ?? `File upload failed with status ${response.status}`;
-      throw new Error(errorMessage);
-    }
-
-    return { data, error: null };
-  } catch (error) {
-    logger.error("File upload error:", error);
-    return {
-      data: null,
-      error: error instanceof Error ? error.message : "Unknown error occurred",
-    };
-  }
-}
-
 // --- Session Playlist ---
 
 export type PlaylistStatus = "pending" | "processing" | "ready" | "failed";

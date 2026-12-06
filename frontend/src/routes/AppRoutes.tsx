@@ -20,6 +20,7 @@ import AdminCompareBitratesPage from "../features/admin/AdminCompareBitratesPage
 import AdminCompareWordTimingPage from "../features/admin/AdminCompareWordTimingPage";
 import AdminCheckVocalRangePage from "../features/admin/AdminCheckVocalRangePage";
 import AdminDiskCheckPage from "../features/admin/AdminDiskCheckPage";
+import AdminUploadSongPage from "../features/admin/AdminUploadSongPage";
 import AdminDuplicatesPage from "../features/admin/AdminDuplicatesPage";
 import AdminFailedSongsPage from "../features/admin/AdminFailedSongsPage";
 import AdminLyricsFeedbackPage from "../features/admin/AdminLyricsFeedbackPage";
@@ -69,6 +70,7 @@ const AppRoutes: React.FC = () => (
           <Route path="duplicates" element={<AdminDuplicatesPage />} />
           <Route path="disk" element={<AdminDiskCheckPage />} />
           <Route path="jobs" element={<AdminJobsPage />} />
+          <Route path="upload" element={<AdminUploadSongPage />} />
           <Route
             path="alignment"
             element={<Navigate to="/admin/jobs" replace />}

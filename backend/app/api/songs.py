@@ -54,6 +54,7 @@ from app.api.validators import (
 )
 from app.api.youtube import get_session_manager
 from app.config import get_config
+from app.db.models import JobStep
 from app.db.models.artist import DbArtist, DbArtistAlias
 from app.db.models.song import DbSong, in_songbook
 from app.db.models.song_artist import DbSongArtist
@@ -70,6 +71,7 @@ from app.schemas.song import (
     MetadataIssue,
     PaginationInfo,
     SongCreateRequest,
+    SongFromUploadResponse,
     SongReplaceYouTubeRequest,
     SongReprocessRequest,
     SongResponse,
@@ -84,9 +86,13 @@ from app.services.file_service import NON_SONG_DIRS, FileService
 from app.services.lyrics_language import normalize_language
 from app.services.song_artist_service import set_song_credits
 from app.services.song_intake_service import (
+    add_song_from_upload,
     add_song_from_youtube,
+    check_mp3_upload,
     create_song_record,
     job_created_event,
+    queue_uploaded_audio,
+    reset_for_new_audio,
     restart_youtube_processing,
 )
 from app.utils.filing import filing_letter, filing_name
@@ -1110,6 +1116,34 @@ def add_song_from_youtube_route(
     )
 
 
+@router.post("/from-upload", response_model=SongFromUploadResponse, status_code=202)
+def add_song_from_upload_route(
+    audio_file: UploadFile = File(...),
+    title: str = Form(...),
+    artist: str = Form(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+    manager: SessionConnectionManager = Depends(get_session_manager),
+):
+    """
+    Add a song from an uploaded MP3 and queue its processing (admin only).
+
+    For songs that aren't on YouTube. 400 for a file that isn't an MP3, 409
+    when a working copy of the song is already there.
+    """
+    added = add_song_from_upload(
+        db,
+        audio=audio_file.file,
+        filename=audio_file.filename,
+        title=title,
+        artist=artist,
+    )
+    from_thread.run(broadcast_job_created, manager, added.event)
+    return SongFromUploadResponse(
+        songId=added.song_id, jobId=added.job_id, restarted=added.restarted
+    )
+
+
 @router.patch("/{song_id}", response_model=SongResponse)
 def update_song(
     song_id: str,
@@ -2053,19 +2087,14 @@ def replace_song_upload(
     engine_type: str = Form(default="three_track"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
+    manager: SessionConnectionManager = Depends(get_session_manager),
 ):
     """Replace a song's audio source with an uploaded MP3 and reprocess."""
-    from datetime import datetime, timezone
-
-    from app.db.models import Job, JobStatus, JobStep
-    from app.repositories import JobRepository
-
     song_repo = SongRepository(db)
     db_song = song_repo.fetch(song_id)
     if not db_song:
         raise HTTPException(status_code=404, detail="Song not found")
-    if not (audio_file.content_type or "").startswith("audio/"):
-        raise HTTPException(status_code=400, detail="File must be an audio file")
+    check_mp3_upload(audio_file.filename)
 
     valid_engines = {
         "demucs",
@@ -2081,54 +2110,28 @@ def replace_song_upload(
             status_code=400, detail=f"engine_type must be one of: {valid_engines}"
         )
 
-    job_repository = JobRepository()
-    active_jobs = job_repository.get_in_flight_jobs()
-    if any(j.song_id == song_id for j in active_jobs):
-        raise HTTPException(status_code=409, detail="Song is already being processed")
-
-    song_repo.update(
-        song_id,
-        status="processing",
-        error_message=None,
-        acoustid_fingerprint_status="not_checked",
-        acoustid_score=None,
-        musicbrainz_recording_id=None,
-        acoustid_suggested_recording_id=None,
-        acoustid_suggested_title=None,
-        acoustid_suggested_artist=None,
-        vocal_range_low=None,
-        vocal_range_high=None,
-        loudness_lufs=None,
-        true_peak_dbtp=None,
-        gain_db=None,
-        engine_type=None,
-    )
-
-    song_dir = FileService().get_song_directory(song_id)
-    dest = song_dir / "original.mp3"
-    dest.write_bytes(audio_file.file.read())
-
-    job_id = str(uuid.uuid4())
-    job = Job(
-        id=job_id,
-        filename="original.mp3",
-        status=JobStatus.PENDING,
-        step=JobStep.SEPARATE,
-        status_message="Queued for reprocessing with uploaded audio",
-        progress=0,
+    title, artist = str(db_song.title), str(db_song.artist)
+    reset_for_new_audio(song_repo, song_id)
+    job_id = queue_uploaded_audio(
         song_id=song_id,
-        title=db_song.title,
-        artist=db_song.artist,
+        audio=audio_file.file,
+        title=title,
+        artist=artist,
         engine_type=engine_type,
-        created_at=datetime.now(timezone.utc),
+        status_message="Queued for reprocessing with uploaded audio",
     )
-    job_repository.create(job)
-
-    from app.jobs.celery_app import celery
-
-    task = celery.send_task("process_audio_job", args=[job_id, engine_type])
-    job.task_id = task.id
-    job_repository.update(job)
+    from_thread.run(
+        broadcast_job_created,
+        manager,
+        job_created_event(
+            job_id=job_id,
+            song_id=song_id,
+            artist=artist,
+            title=title,
+            session_id=None,
+            step=JobStep.SEPARATE,
+        ),
+    )
 
     logger.info("replace-upload: queued job %s for song %s", job_id, song_id)
     return {"jobId": job_id, "status": "pending"}

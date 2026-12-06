@@ -17,6 +17,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   TriangleAlert,
+  Upload,
   Users,
   Waves,
   type LucideIcon,
@@ -176,6 +177,12 @@ const ADMIN_SECTION_GROUPS: AdminSectionGroup[] = [
         label: "Background jobs",
         icon: ListChecks,
         useCount: useActiveJobCount,
+      },
+      {
+        path: "upload",
+        label: "Upload a song",
+        icon: Upload,
+        useCount: useNoCount,
       },
       {
         path: "compare",

@@ -186,7 +186,7 @@ class TestReplaceSongUpload:
         with (
             patch("app.api.songs.SongRepository") as MockRepo,
             patch("app.repositories.JobRepository") as MockJobRepo,
-            patch("app.api.songs.FileService") as MockFS,
+            patch("app.services.song_intake_service.FileService") as MockFS,
             patch("app.jobs.celery_app.celery") as mock_celery,
         ):
             MockRepo.return_value.fetch.return_value = song

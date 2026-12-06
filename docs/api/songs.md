@@ -263,7 +263,7 @@ GET /api/songs/{song_id}
 
 ### Create Song
 
-Create a new song entry (typically called during the upload/processing workflow). Returns `201 Created` and also creates the song's library directory.
+Create a new song entry, without queueing anything: `POST /api/youtube/download` queues it afterwards. Returns `201 Created` and also creates the song's library directory.
 
 ```http
 POST /api/songs
@@ -335,6 +335,47 @@ In one request it:
 - `409` – A working copy (processed or processing) is already in the library, or the failed copy is already being processed
 - `422` – Missing `video_id`, `title` or artists
 - `429` / `403` – Demo download quota
+
+---
+
+### Add Song from an Upload
+
+Add a song from an MP3, for one that isn't on YouTube, and queue its processing. This is what the admin "Upload a song" page calls. Returns `202 Accepted`. **Admin only.**
+
+```http
+POST /api/songs/from-upload
+Content-Type: multipart/form-data
+```
+
+#### Form Fields
+
+| Field | Required | Description |
+|---|---|---|
+| `audio_file` | yes | The MP3 (the file name must end in `.mp3`) |
+| `title` | yes | Song title |
+| `artist` | yes | Artist line; featured artists are parsed from it as on any song without a credit list |
+
+In one request it:
+
+1. looks for the song in the library by the same artist and title;
+2. gives the file to the song's failed copy if that's the only one, otherwise creates the song with `source: "upload"`;
+3. saves the file as the song's `original.mp3` and queues processing, starting at separation;
+4. broadcasts the new job on the jobs WebSocket.
+
+#### Response
+
+```json
+{ "songId": "song-uuid", "jobId": "job-uuid", "restarted": false }
+```
+
+`restarted` is `true` when the file went to a failed copy instead of a new song.
+
+#### Error Responses
+
+- `400` – The file isn't an MP3
+- `403` – Not an admin
+- `409` – A working copy is already in the library, or the failed copy is already being processed
+- `422` – Missing or blank `title` or `artist`
 
 ---
 

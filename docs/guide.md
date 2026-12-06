@@ -246,9 +246,13 @@ pnpm build
    - Album (optional)
 5. Click **"Add Song"**
 
-### Method 3: Local File Upload
+### Method 3: Upload an MP3 (admins)
 
-**Note:** Direct file upload is planned but not yet implemented. See [Roadmap](/roadmap).
+For a song that isn't on YouTube:
+
+1. Open the **admin area** and choose **"Upload a song"**
+2. Pick the **MP3**, type the **song title** and **artist**
+3. Click **"Add song"**; follow it in **Background jobs**
 
 ---
 
