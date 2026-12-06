@@ -14,6 +14,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    false,
 )
 from sqlalchemy.orm import deferred, relationship
 
@@ -59,6 +60,11 @@ class DbSong(Base):
     # search). While set, automatic runs only time them and never replace them
     # with another source. A run that sees it change stops and starts again.
     lyrics_hand_picked_at = Column(DateTime, nullable=True)
+    # The lyrics are an AI transcript of the recording (the ASR fallback), so
+    # some words may be wrong. Set and cleared by app.services.lyrics_origin.
+    lyrics_from_transcript = Column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
 
     # Explicit lyrics, from the album lookup; None when it couldn't tell
     explicit = Column(Boolean, nullable=True)
@@ -196,6 +202,7 @@ class DbSong(Base):
             "language": self.language,
             # Lyrics
             "lyricsHandPicked": self.lyrics_hand_picked_at is not None,
+            "lyricsFromTranscript": bool(self.lyrics_from_transcript),
             "plainLyrics": self.plain_lyrics,
             "syncedLyrics": self.synced_lyrics,
             "wordSyncedLyrics": self.word_synced_lyrics,

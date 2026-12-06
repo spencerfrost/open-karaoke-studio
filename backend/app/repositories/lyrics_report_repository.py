@@ -41,6 +41,7 @@ class LyricsReportRepository:
         session_id: Optional[str],
         synced_lyrics: Optional[str] = None,
         plain_lyrics: Optional[str] = None,
+        lyrics_from_transcript: Optional[bool] = None,
     ) -> LyricsReport:
         """Record a report, or count it again if these lyrics were already reported.
 
@@ -64,6 +65,7 @@ class LyricsReportRepository:
                 created_at=now,
                 reported_synced_lyrics=synced_lyrics,
                 reported_plain_lyrics=plain_lyrics,
+                reported_lyrics_from_transcript=lyrics_from_transcript,
             )
             self.db.add(report)
         else:

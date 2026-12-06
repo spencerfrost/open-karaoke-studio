@@ -18,6 +18,11 @@ from app.services.gpu_memory import (
 from app.services.lyrics_analysis import analyze_lyrics
 from app.services.lyrics_line_fixes import apply_fixes_to_attempts
 from app.services.lyrics_line_split import split_long_lines
+from app.services.lyrics_origin import (
+    mark_lyrics_from_source,
+    mark_lyrics_not_transcript,
+    mark_lyrics_transcript,
+)
 from app.services.lyrics_selection import SongData, select_initial_lyrics
 from app.services.lyrics_timing import log_lyrics_event
 
@@ -222,6 +227,7 @@ def _persist_initial_lyrics_candidate(
             persisted_plain_lyrics = True
 
         if persisted_plain_lyrics or persisted_synced_lyrics:
+            mark_lyrics_not_transcript(song)
             session.commit()
 
     return (persisted_plain_lyrics, persisted_synced_lyrics)
@@ -389,6 +395,7 @@ def store_offset_corrected_lrc(
             ),
         )
         song.word_synced_lyrics = json.dumps(payload)
+        mark_lyrics_from_source(song, source)
         session.commit()
 
     return result
@@ -522,6 +529,7 @@ def _persist_asr_fallback(
         song.word_synced_lyrics = (
             json.dumps(alignment_payload) if alignment_payload else None
         )
+        mark_lyrics_transcript(song)
         session.commit()
 
     transcription["synced_lyrics"] = formatted_synced_lyrics
@@ -649,6 +657,7 @@ def _retime_from_asr(
                 ),
             )
             song.word_synced_lyrics = json.dumps(payload)
+            mark_lyrics_from_source(song, attempt["source"])
             session.commit()
 
         return {
@@ -1558,6 +1567,7 @@ def _align_song_lyrics(
                 should_persist_synced_lyrics = song.synced_lyrics != stored_lyrics
                 song.synced_lyrics = stored_lyrics
                 song.word_synced_lyrics = json.dumps(payload)
+                mark_lyrics_from_source(song, source_label)
 
                 session.commit()
 

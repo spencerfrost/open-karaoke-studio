@@ -698,7 +698,9 @@ flowchart LR
 - **Resting 1.5 s on a song plays a preview** at a quarter volume, through the same preview store
   as a library card's hover ([useWheelPreview.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/stage/wheel/useWheelPreview.ts)).
 - **`SongInfoCard`** on the right shows what the library actually knows about the song (lyrics
-  type, year, vocal range…) and leaves out anything missing rather than showing a dash. Its
+  type, year, vocal range…) and leaves out anything missing rather than showing a dash. A
+  **Lyrics by AI** tag marks a song whose lyrics are a transcript (`lyricsFromTranscript`), and
+  `KaraokePlayer` shows one quiet line under those lyrics while they're sung. Its
   picture depends on the video: an album track upload (`videoIsAlbumArt`), whose still is the
   album cover, shows the cover once, square over a blurred copy of itself; any other video shows
   its still with the album cover inset at the corner; a song with no video shows the cover alone.

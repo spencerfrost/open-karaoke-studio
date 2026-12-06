@@ -56,6 +56,8 @@ Returns a JSON **array** of song objects:
     "albumCoverUrl": "/api/albums/12/cover",
     "plainLyrics": "Lyrics text...",
     "syncedLyrics": "[00:12.00] First line...",
+    "lyricsHandPicked": false,
+    "lyricsFromTranscript": false,
     "engineType": "three_track",
     "artists": [{ "id": 1, "name": "Artist Name", "role": "primary", "creditedAs": "Artist Name" }],
     "status": "processed"
@@ -233,6 +235,8 @@ GET /api/songs/{song_id}
   "plainLyrics": "Lyrics text...",
   "syncedLyrics": "[00:12.00] First line...",
   "wordSyncedLyrics": null,
+  "lyricsHandPicked": false,
+  "lyricsFromTranscript": false,
   "explicit": false,
   "albumHandSet": false,
   "artistId": 1,
@@ -254,6 +258,8 @@ GET /api/songs/{song_id}
   "status": "processed"
 }
 ```
+
+`lyricsFromTranscript` is true when the lyrics are an AI transcript of the recording (no lyrics site had the song), so some words may be wrong.
 
 #### Error Responses
 
@@ -419,7 +425,7 @@ All fields optional (camelCase):
 Notes:
 - `artists` is the credit list, with at least one `primary`. When it's sent, the credits are written as given, `artist` is ignored and rebuilt from the list (`"A & B feat. C"`), and the song is confirmed; its MusicBrainz recording stays linked.
 - A changed `artist` (or `title`) confirms the song and unlinks its recording. A changed `artist` alone re-credits the song from the text: guests after "feat." split on ",", "&", "and" and "with".
-- Updating `plainLyrics` or `syncedLyrics` clears any existing `wordSyncedLyrics`.
+- Updating `plainLyrics` or `syncedLyrics` clears any existing `wordSyncedLyrics`, marks the lyrics hand-picked (`lyricsHandPicked`) and clears `lyricsFromTranscript`.
 - A new `album` name marks the album hand-set: automatic album lookups skip the song, and its cover stays linked. An empty `album` clears the name, the cover link and the marker, so the next lookup finds one.
 
 #### Response

@@ -5,6 +5,7 @@ Lyrics reports - someone singing said a song's lyrics are wrong.
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    Boolean,
     Column,
     DateTime,
     ForeignKey,
@@ -47,6 +48,9 @@ class LyricsReport(Base):
     # put them back.
     reported_synced_lyrics = Column(Text, nullable=True)
     reported_plain_lyrics = Column(Text, nullable=True)
+    # Whether those lyrics were an AI transcript; None on reports from before
+    # it was kept (undo treats that as not a transcript).
+    reported_lyrics_from_transcript = Column(Boolean, nullable=True)
 
     # Who reported it last: an account, or a guest in a session.
     reporter_name = Column(String, nullable=True)

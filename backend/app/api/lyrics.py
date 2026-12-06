@@ -42,6 +42,7 @@ from app.services.lyrics_line_fix_service import (
 )
 from app.services.lyrics_line_fixes import fixes_shown
 from app.services.lyrics_offset import analyze_global_offset, shift_lrc_timestamps
+from app.services.lyrics_origin import mark_lyrics_not_transcript
 from app.services.lyrics_service import LyricsService
 from app.services.syncedlyrics_service import SyncedLyricsService
 
@@ -247,6 +248,7 @@ def update_song_lyrics(
     song.word_synced_lyrics = None
     # A person chose these lyrics: automatic runs now only time them.
     song.lyrics_hand_picked_at = datetime.now(timezone.utc)
+    mark_lyrics_not_transcript(song)
     db.commit()
     realign_hand_picked_lyrics(song)
     return {"plainLyrics": song.plain_lyrics, "syncedLyrics": song.synced_lyrics}
@@ -275,6 +277,8 @@ def clear_song_lyrics(
         song.word_synced_lyrics = None
     else:
         song.word_synced_lyrics = None
+    if not song.plain_lyrics and not song.synced_lyrics:
+        mark_lyrics_not_transcript(song)
     db.commit()
 
 
@@ -587,6 +591,7 @@ def report_song_lyrics(
         session_id=requester.session_id,
         synced_lyrics=song.synced_lyrics,
         plain_lyrics=song.plain_lyrics,
+        lyrics_from_transcript=song.lyrics_from_transcript,
     )
     if body.kind == "words" and song.lyrics_hand_picked_at is not None:
         # Someone said the hand-picked lyrics are wrong, so other sources may replace them.
@@ -655,6 +660,7 @@ def undo_lyrics_report(
         song.plain_lyrics = report.reported_plain_lyrics
         song.word_synced_lyrics = None
         song.lyrics_hand_picked_at = datetime.now(timezone.utc)
+        song.lyrics_from_transcript = bool(report.reported_lyrics_from_transcript)
     reports.delete(report)
 
     alignment = None

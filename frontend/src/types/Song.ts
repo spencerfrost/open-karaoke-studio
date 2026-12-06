@@ -33,6 +33,7 @@ export interface Song {
   showName?: string; // Musical/soundtrack, e.g. "Wicked"
   language?: string | null; // Sung language as a Whisper code ("fr"); null until detected
   lyricsHandPicked?: boolean; // A person saved the lyrics; automatic runs only time them
+  lyricsFromTranscript?: boolean; // The lyrics are an AI transcript of the recording; some words may be wrong
 
   // Lyrics
   plainLyrics?: string;

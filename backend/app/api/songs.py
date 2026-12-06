@@ -84,6 +84,7 @@ from app.services.batch_jobs import record_scan
 from app.services.demo_service import enforce_demo_download_quota
 from app.services.file_service import NON_SONG_DIRS, FileService
 from app.services.lyrics_language import normalize_language
+from app.services.lyrics_origin import mark_lyrics_not_transcript
 from app.services.song_artist_service import set_song_credits
 from app.services.song_intake_service import (
     add_song_from_upload,
@@ -1298,6 +1299,7 @@ def update_song(
             if lyrics_text_saved:
                 # A person chose these lyrics: automatic runs now only time them.
                 db_song.lyrics_hand_picked_at = datetime.now(timezone.utc)
+                mark_lyrics_not_transcript(db_song)
             db.commit()
             if lyrics_text_saved:
                 from app.jobs.lyrics_dispatch import realign_hand_picked_lyrics

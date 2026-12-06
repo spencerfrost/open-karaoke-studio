@@ -189,6 +189,15 @@ const KaraokePlayer: React.FC<KaraokePlayerProps> = ({
                   showLeadInHighlight={false}
                 />
               </div>
+              {song.lyricsFromTranscript && (
+                // One quiet line, so a guest knows a wrong word isn't theirs
+                // to puzzle over. Small enough to cost the lyrics almost
+                // nothing on the 960×540 TV.
+                <p className="shrink-0 pt-1 text-center text-sm leading-tight text-foreground-faint">
+                  These lyrics were written by AI from the recording, so some
+                  words may be wrong.
+                </p>
+              )}
             </>
           ) : (
             <div className="flex h-full w-full flex-col items-center justify-center gap-4">

@@ -192,6 +192,7 @@ const SongInfoCard: React.FC<SongInfoCardProps> = ({
 
         <div className="mt-4 flex flex-wrap gap-2">
           <Tag tone={lyricsTone}>{lyricsLabel}</Tag>
+          {song.lyricsFromTranscript && <Tag tone="warn">Lyrics by AI</Tag>}
           {song.explicit && <Tag tone="warn">Explicit</Tag>}
           {song.status !== "processed" && <Tag tone="quiet">Processing</Tag>}
         </div>

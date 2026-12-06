@@ -600,6 +600,10 @@ How it works: [Lyrics System](/domains/lyrics-system).
   - Non-synchronized lyrics display
   - With no lyrics at all: Search, Paste and Transcribe buttons
 - **Instrumental breaks:** a progress bar across gaps of 6 seconds or more
+- **Lyrics by AI:** when no lyrics site had the song and its words were transcribed from the
+  recording, a quiet line under the lyrics says some words may be wrong. Song cards in the
+  library, search and the stage songbook show a **Lyrics by AI** tag. It goes away once real
+  lyrics replace the transcript or someone saves a full edit or paste; fixing one line keeps it
 - **Blank Line Handling:**
   - Preserves blank lines for spacing/rhythm
 

@@ -69,6 +69,7 @@ consistent.
 | `synced_lyrics` | LRC text: `[mm:ss.xx]line` | Provider fetch, edit, offset save, alignment (it rewrites this) |
 | `word_synced_lyrics` | JSON blob in a `Text` column (shape [below](#the-word-synced-payload)) | Only `align_song_lyrics` |
 | `lyrics_hand_picked_at` | When a person last saved lyrics. While set, automatic runs only *time* the stored lyrics and never replace them | Every save path that a person triggers |
+| `lyrics_from_transcript` | The lyrics are an AI transcript of the recording, so guests are told some words may be wrong (a **Lyrics by AI** tag on song cards, a line under the lyrics on stage) | Set by the ASR fallback, cleared when other lyrics replace it; see the Flag column in [Who writes what](#who-writes-what) |
 | `language` | Whisper language code ("en", "fr"), or null until detected | Detection from the lyrics text inside the alignment task, or the song dialog |
 
 A `lyrics_line_fixes` table
@@ -195,18 +196,19 @@ far only the admin **Compare breaks** page uses it.
 Many paths write the lyrics columns, and they don't all follow the same rules. This table is the
 honest version:
 
-| Path | Writes | Clears `word_synced`? | Sets hand-picked? | Queues re-alignment? |
-|---|---|---|---|---|
-| `PATCH /api/songs/{id}` with `plainLyrics`/`syncedLyrics` ([songs.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/songs.py)) — **what every UI save uses** | P and/or S | ✅ | ✅ | ✅ `realign_hand_picked_lyrics` |
-| `PATCH /api/songs/{id}` with `wordSyncedLyrics` | W, raw | n/a | ❌ | ❌ |
-| `POST /api/lyrics/songs/{id}?type=` ([lyrics.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/lyrics.py)) — no frontend caller | P or S | ✅ | ✅ | ✅ |
-| `DELETE /api/lyrics/songs/{id}/{type}` — no frontend caller | clears P, S or W | ✅ | ❌ (stays set) | ❌ |
-| `POST …/analyze/apply` (section breaks) — no frontend caller | S | ✅ | ❌ | ❌ |
-| `POST …/analyze/offset/apply` (RMS estimator) — no frontend caller | S | ✅ | ❌ | ❌ |
-| `POST …/reports/{id}/undo` | restores P + S | ✅ | ✅ | ✅ |
-| `POST /api/lyrics/songs/{id}/line-fixes` and `DELETE /api/lyrics/line-fixes/{id}` | up to a few lines in a row of S, and their twins in P | only those lines' words (kept words keep their times, new ones take the replaced words' time) | ❌ | ❌, `align_lyrics_words` times just the new words |
-| `prefetch_song_lyrics` / start of `align_song_lyrics` | P or S, **only if empty** | when it writes S | ❌ | — |
-| `align_song_lyrics` success paths | S (always the aligned text) + W; P on re-time/ASR | — | ❌ | — |
+| Path | Writes | Clears `word_synced`? | Sets hand-picked? | Queues re-alignment? | Flag (`lyrics_from_transcript`) |
+|---|---|---|---|---|---|
+| `PATCH /api/songs/{id}` with `plainLyrics`/`syncedLyrics` ([songs.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/songs.py)) — **what every UI save uses** | P and/or S | ✅ | ✅ | ✅ `realign_hand_picked_lyrics` | cleared |
+| `PATCH /api/songs/{id}` with `wordSyncedLyrics` | W, raw | n/a | ❌ | ❌ | kept |
+| `POST /api/lyrics/songs/{id}?type=` ([lyrics.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/api/lyrics.py)) — no frontend caller | P or S | ✅ | ✅ | ✅ | cleared |
+| `DELETE /api/lyrics/songs/{id}/{type}` — no frontend caller | clears P, S or W | ✅ | ❌ (stays set) | ❌ | cleared once P and S are both empty |
+| `POST …/analyze/apply` (section breaks) — no frontend caller | S | ✅ | ❌ | ❌ | kept |
+| `POST …/analyze/offset/apply` (RMS estimator) — no frontend caller | S | ✅ | ❌ | ❌ | kept |
+| `POST …/reports/{id}/undo` | restores P + S | ✅ | ✅ | ✅ | restored to what it was when first reported |
+| `POST /api/lyrics/songs/{id}/line-fixes` and `DELETE /api/lyrics/line-fixes/{id}` | up to a few lines in a row of S, and their twins in P | only those lines' words (kept words keep their times, new ones take the replaced words' time) | ❌ | ❌, `align_lyrics_words` times just the new words | kept: one fixed line doesn't mean the rest were checked |
+| `prefetch_song_lyrics` / start of `align_song_lyrics` | P or S, **only if empty** | when it writes S | ❌ | — | cleared when it writes |
+| `align_song_lyrics` success paths | S (always the aligned text) + W; P on re-time/ASR | — | ❌ | — | ASR fallback sets it. Alignment, offset correction and re-time clear it, unless the candidate is the stored text (`db:*`) being timed again |
+| Long-line split job | S + W (+ P) | — | ❌ | — | kept |
 
 The "clear W whenever P or S changes" rule is written out by hand in each of these handlers. There
 are no shared setters: `api/validators.py` only has `extract_lyrics_fields`, which splits the lyrics keys out of a PATCH body and encodes no rule. The
@@ -346,6 +348,11 @@ The rules behind those boxes:
   its words matched to be used.
 - **ASR text replaces lyrics only when there were no usable candidates at all**, meaning no
   lyrics anywhere or only rejected ones. Existing lyrics are never overwritten by a transcript.
+  Storing one sets `lyrics_from_transcript`, so guests see **Lyrics by AI** on the song's cards
+  and a line under the lyrics while they sing. The flag is a column of its own because the
+  `asr:*` `lyrics_source` doesn't last: re-timing a transcript stores it as `db:synced`, and
+  clearing word timing drops the payload. The helpers are in
+  [lyrics_origin.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_origin.py).
 - **Lines are cut from the words' timing, not taken as the ASR hands them back.** WhisperX
   returns chunks of up to ~30 s of singing and splits one only where it heard a sentence end,
   so a verse sung without full stops would be one line. [lyrics_line_split.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_line_split.py)

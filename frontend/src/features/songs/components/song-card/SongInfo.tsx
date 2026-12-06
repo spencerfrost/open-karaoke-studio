@@ -1,5 +1,7 @@
 import React from "react";
+import { Badge } from "@/components/ui/badge";
 import { CardContent } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 import { formatTime } from "@/utils/formatters";
 import { getSongDuration } from "@/utils/songUtils";
 import { SongInfoProps } from "./SongCard.types";
@@ -50,8 +52,22 @@ export const SongInfo: React.FC<SongInfoProps> = ({
             ? song.album.slice(0, 25) + "..."
             : song.album}
         </p>
+        {song.lyricsFromTranscript && (
+          <Badge
+            variant="outline"
+            className="ml-auto border-warning/40 text-warning"
+            title="These lyrics were written by AI from the recording, so some words may be wrong."
+          >
+            Lyrics by AI
+          </Badge>
+        )}
         {(song.vocalRangeLow || song.vocalRangeHigh) && (
-          <span className="text-xs opacity-60 whitespace-nowrap ml-auto">
+          <span
+            className={cn(
+              "text-xs opacity-60 whitespace-nowrap",
+              !song.lyricsFromTranscript && "ml-auto",
+            )}
+          >
             {song.vocalRangeLow ?? "?"}–{song.vocalRangeHigh ?? "?"}
           </span>
         )}

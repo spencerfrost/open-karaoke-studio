@@ -74,6 +74,8 @@ class SongResponse(BaseModel):
     # Lyrics
     # A person saved the lyrics; automatic runs only time them
     lyricsHandPicked: bool = False
+    # The lyrics are an AI transcript of the recording; some words may be wrong
+    lyricsFromTranscript: bool = False
     plainLyrics: Optional[str] = None
     syncedLyrics: Optional[str] = None
     wordSyncedLyrics: Optional[str] = None
