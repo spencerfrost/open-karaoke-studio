@@ -165,10 +165,19 @@ class SessionWebSocketService {
     }
   }
 
+  /**
+   * Every handler ignores a socket this service has moved on from. Closing a
+   * socket fires its `onclose` later, when `this.websocket` may already be the
+   * next one: acting on it would drop the live socket, leaving a device that
+   * hears the session but can't send.
+   */
   private setupEventHandlers() {
-    if (!this.websocket) return;
+    const socket = this.websocket;
+    if (!socket) return;
+    const isStale = () => this.websocket !== socket;
 
-    this.websocket.onopen = () => {
+    socket.onopen = () => {
+      if (isStale()) return;
       logger.debug("Connected to unified session WebSocket");
       this.isConnected = true;
 
@@ -190,7 +199,8 @@ class SessionWebSocketService {
       if (this.presence) this.sendPresence(this.presence);
     };
 
-    this.websocket.onclose = (event) => {
+    socket.onclose = (event) => {
+      if (isStale()) return;
       logger.debug(
         "Disconnected from unified session WebSocket:",
         event.code,
@@ -213,12 +223,14 @@ class SessionWebSocketService {
       }
     };
 
-    this.websocket.onerror = (error) => {
+    socket.onerror = (error) => {
+      if (isStale()) return;
       logger.error("Unified session WebSocket connection error:", error);
       this.isConnected = false;
     };
 
-    this.websocket.onmessage = (event) => {
+    socket.onmessage = (event) => {
+      if (isStale()) return;
       try {
         const data = JSON.parse(event.data);
         logger.debug("Unified session WebSocket received:", data);
