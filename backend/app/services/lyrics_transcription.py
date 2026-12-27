@@ -71,6 +71,10 @@ class TranscribedLyricsResult(TypedDict):
     asr_model: str
 
 
+class TranscriptionFailedError(Exception):
+    """Transcription crashed, which says nothing about whether the song has words."""
+
+
 def _song_id_from_vocals_path(vocals_path: Path) -> str:
     return vocals_path.parent.name
 
@@ -602,7 +606,13 @@ def _transcribe_with_whisperx(
             batch_size=batch,
         )
 
-    heard = hear(model_name, batch_size)
+    try:
+        heard = hear(model_name, batch_size)
+    except TranscriptionFailedError:
+        # Logged where it broke. The small model may still manage.
+        if not hear_skipped:
+            raise
+        heard = None
     if heard is None:
         if not hear_skipped:
             return None
@@ -611,7 +621,11 @@ def _transcribe_with_whisperx(
         if heard is None:
             return None
     elif hear_skipped and _silences(heard[0]):
-        second = hear(DEFAULT_WHISPER_MODEL, DEFAULT_BATCH_SIZE)
+        try:
+            second = hear(DEFAULT_WHISPER_MODEL, DEFAULT_BATCH_SIZE)
+        except TranscriptionFailedError:
+            # What the first model heard still counts.
+            second = None
         if second is not None:
             segments, added = _with_skipped_singing(heard[0], second[0])
             heard = (segments, heard[1])
@@ -729,7 +743,7 @@ def _hear_with_models(
             "WhisperX ASR transcription failed for %s", vocals_path, exc_info=True
         )
         log_lyrics_event(song_id, "lyrics_asr_failed", provider="whisperx")
-        return None
+        raise TranscriptionFailedError(f"{type(exc).__name__}: {exc}") from exc
     finally:
         if activity_started:
             end_gpu_activity(f"lyrics-asr:whisperx:{transcription_language or 'auto'}")
@@ -835,12 +849,12 @@ def _transcribe_with_qwen3(
     try:
         import torch
         from qwen_asr import Qwen3ASRModel
-    except ImportError:
+    except ImportError as exc:
         logger.error("qwen-asr dependency is not installed; cannot run Qwen3 ASR")
         log_lyrics_event(
             song_id, "lyrics_asr_failed", provider="qwen3", reason="missing_dependency"
         )
-        return None
+        raise TranscriptionFailedError("qwen-asr is not installed") from exc
 
     qwen_language = _resolve_qwen_language(transcription_language)
     aligner_checkpoint = QWEN_FORCED_ALIGNER
@@ -902,7 +916,7 @@ def _transcribe_with_qwen3(
             "Qwen3 ASR transcription failed for %s", vocals_path, exc_info=True
         )
         log_lyrics_event(song_id, "lyrics_asr_failed", provider="qwen3")
-        return None
+        raise TranscriptionFailedError(f"{type(exc).__name__}: {exc}") from exc
     finally:
         if activity_started:
             end_gpu_activity(f"lyrics-asr:qwen3:{transcription_language or 'auto'}")
@@ -970,6 +984,9 @@ def transcribe_lyrics_from_vocals(
 
     With no `model_name`, a GPU with room for it uses the turbo model, and the
     small one for singing that skips; anything else uses the small one alone.
+
+    Returns None when no words were heard. Raises TranscriptionFailedError when
+    transcription itself broke.
     """
     song_id = _song_id_from_vocals_path(vocals_path)
     resolved_provider = _resolve_asr_provider(provider)

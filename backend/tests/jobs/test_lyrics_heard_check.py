@@ -20,6 +20,7 @@ from app.services.lyrics_analysis import parse_lrc_lines
 from app.services.lyrics_offset import SweepInterrupted
 from app.services.lyrics_option_service import read_timing
 from app.services.lyrics_options import FoundOption
+from app.services.lyrics_transcription import TranscriptionFailedError
 from app.utils.clock import utc_now
 
 SONG_ID = "song-heard-check"
@@ -326,3 +327,10 @@ def test_web_lyrics_were_checked_when_found(song, listening):
     assert check_lyrics_heard(SONG_ID) == "web"
     listening.assert_not_called()
     assert not _read()["missing"]
+
+
+def test_a_crashed_transcription_is_an_error_and_changes_nothing(song, listening):
+    before = _read()
+    listening.side_effect = TranscriptionFailedError("broken")
+    assert check_lyrics_heard(SONG_ID) == "error"
+    assert _read() == before

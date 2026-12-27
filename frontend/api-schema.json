@@ -164,6 +164,41 @@
           "message"
         ]
       },
+      "AlignmentRunResponse": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "working",
+              "done",
+              "failed",
+              "unknown"
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The task's own status, once it ended."
+          },
+          "taskId": {
+            "type": "string",
+            "description": "The run to ask about next: a newer one if it replaced this one."
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "outcome",
+          "taskId"
+        ]
+      },
       "AllPerformancesResponse": {
         "properties": {
           "items": {

@@ -563,6 +563,23 @@ and retries after 1, 5, then 15 minutes, on the queue it came from. Nothing is s
 doesn't fall back to transcribing. After the last wait the job fails with "the GPU stayed full"
 and the song keeps the lyrics it had.
 
+### Transcription that breaks
+
+`transcribe_lyrics_from_vocals` returns `None` when it heard no words and raises
+`TranscriptionFailedError` when it broke (a model that won't load, say). For a song with no
+lyrics, the first ends the job as completed ("No lyrics found, and no words heard in the
+singing"). The second fails it, with the cause as its error, and leaves `word_timing_version`
+behind so the song is tried again. Timing existing lyrics treats both alike: the song keeps its
+lyrics, untimed.
+
+Nothing is pushed when a run ends and its job row is deleted, so a page that started one asks
+`GET /api/lyrics/songs/{id}/align/{task_id}`: `queued` or `working` from the job row, then `done`
+or `failed` from the result kept on its task. If a newer run replaced it, the answer's `taskId` is the
+one to ask about next. On the player's empty state,
+[useTranscribeLyrics.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/hooks/useTranscribeLyrics.ts)
+polls that: the button stays busy until the run ends, and the line under it says that it's
+working, that no words were heard, or that it failed.
+
 ### Any other crash
 
 An error the steps don't catch (an unreadable stem, say, which the offset sweep loads outside

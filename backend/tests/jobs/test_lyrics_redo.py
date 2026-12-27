@@ -36,6 +36,7 @@ from app.services.lyrics_option_service import (
     use_option,
 )
 from app.services.lyrics_retiming import lyrics_words_key
+from app.services.lyrics_transcription import TranscriptionFailedError
 from app.utils.clock import utc_now
 
 SONG_ID = "song-redo"
@@ -265,10 +266,15 @@ def test_lyrics_edited_during_the_redo_are_kept(song, fetch_song, transcribe):
     assert align.called
 
 
-@pytest.mark.parametrize("result", [None, RuntimeError("no model")])
+@pytest.mark.parametrize(
+    "result", [None, TranscriptionFailedError("broken"), RuntimeError("no model")]
+)
 def test_a_failed_transcription_changes_nothing(song, fetch_song, transcribe, result):
     if result is None:
         transcribe.return_value = None
+        assert _redo() == "failed"
+    elif isinstance(result, TranscriptionFailedError):
+        transcribe.side_effect = result
         assert _redo() == "failed"
     else:
         transcribe.side_effect = result

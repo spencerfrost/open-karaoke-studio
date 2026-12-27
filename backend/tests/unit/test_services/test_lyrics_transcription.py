@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from app.services.lyrics_transcription import (
+    TranscriptionFailedError,
     _build_transcription_result,
     _shorten_held_sounds,
     transcribe_lyrics_from_vocals,
@@ -274,6 +275,8 @@ def _transcribe_on_gpu(turbo, small, *, room=True):
     def hear(*, model_name, batch_size, **_):
         asked.append((model_name, batch_size))
         segments = heard[model_name]
+        if isinstance(segments, Exception):
+            raise segments
         return None if segments is None else (segments, "en")
 
     with (
@@ -329,3 +332,22 @@ def test_the_small_model_transcribes_when_the_turbo_one_fails_or_does_not_fit():
     assert (result["plain_lyrics"], result["asr_model"]) == ("Talk to me", "small")
     _, asked = _transcribe_on_gpu(None, small, room=False)
     assert asked == [("small", 16)]
+
+
+def test_the_small_model_transcribes_when_the_turbo_one_crashes():
+    small = [_segment("Talk to me", 1.0, 4.0)]
+    result, _ = _transcribe_on_gpu(TranscriptionFailedError("broken"), small)
+    assert (result["plain_lyrics"], result["asr_model"]) == ("Talk to me", "small")
+
+
+def test_what_the_turbo_model_heard_is_kept_when_the_small_one_crashes():
+    turbo = [_segment("Talk to me", 1.0, 4.0), _segment("Come on home", 30.0, 33.0)]
+    result, asked = _transcribe_on_gpu(turbo, TranscriptionFailedError("broken"))
+    assert [model for model, _ in asked] == ["large-v3-turbo", "small"]
+    assert result["plain_lyrics"].splitlines() == ["Talk to me", "Come on home"]
+
+
+def test_both_models_crashing_is_a_failure():
+    broken = TranscriptionFailedError("broken")
+    with pytest.raises(TranscriptionFailedError):
+        _transcribe_on_gpu(broken, broken)

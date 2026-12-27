@@ -121,6 +121,14 @@ class AlignmentQueuedResponse(ApiModel):
     message: str
 
 
+class AlignmentRunResponse(ApiModel):
+    state: Literal["queued", "working", "done", "failed", "unknown"]
+    outcome: Optional[str] = None
+    """The task's own status, once it ended."""
+    taskId: str
+    """The run to ask about next: a newer one if it replaced this one."""
+
+
 # ---------------------------------------------------------------------------
 # Reports
 # ---------------------------------------------------------------------------
