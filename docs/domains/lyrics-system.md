@@ -1088,19 +1088,6 @@ and [PasteLyricsDialog.tsx](https://github.com/spencerfrost/open-karaoke-studio/
 
 The three layers are bolted together, and this section shows the mess as it is.
 
-### Bug: pasting plain lyrics doesn't clear synced lyrics
-
-`LyricsControlsCard`, `LyricsFixButtons` and `LyricsDisplay` all paste with
-`{ plainLyrics: pasted, syncedLyrics: undefined }` and a comment saying this clears the synced
-lyrics. It doesn't. `JSON.stringify` drops `undefined` keys, and the PATCH handler uses
-`model_dump(exclude_unset=True)`, so `synced_lyrics` is never touched. On a song that already has
-synced lyrics, the pasted text is saved and the old synced text keeps showing, because synced wins
-the display. The re-alignment queued by the save then aligns the old synced text (`db:synced` is
-the first candidate), and the hand-picked flag now protects it. The same happens when **Search &
-replace** picks a plain-only result. `LyricsDisplay` only offers paste when the song has no lyrics
-at all, so it is unaffected. The other two are affected. Found by reading the code. It has not
-been reproduced in the app.
-
 ### Timing from the recording packs lines together where no line was heard
 
 Lyrics timed from the recording (`plan_retiming` → `align_line_chunks`) are cut into chunks at

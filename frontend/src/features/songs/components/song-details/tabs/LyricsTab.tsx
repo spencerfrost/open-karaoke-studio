@@ -7,6 +7,10 @@ import { useSongs } from "@/hooks/api/useSongs";
 import { toast } from "sonner";
 import { createLogger } from "@/lib/logger";
 import LyricsFetchDialog from "@/features/lyrics/components/LyricsFetchDialog";
+import {
+  PASTED_LYRICS_SAVED,
+  lyricsToSave,
+} from "@/features/lyrics/lyricsToSave";
 import PasteLyricsDialog from "@/features/lyrics/components/PasteLyricsDialog";
 import type { LyricsResult } from "@/features/lyrics/components/LyricsFetchDialog";
 import { LineFixesList } from "@/features/lyrics/components/LineFixesList";
@@ -43,7 +47,10 @@ export const LyricsTab: React.FC<LyricsTabProps> = ({ song }) => {
   const handlePlainLyricsSelected = useCallback(
     (result: LyricsResult) => {
       updateSongMutation.mutate(
-        { id: song.id, plainLyrics: result.plainLyrics },
+        {
+          id: song.id,
+          ...lyricsToSave(result),
+        },
         {
           onSuccess: () => {
             setIsPlainFetchDialogOpen(false);
@@ -86,13 +93,13 @@ export const LyricsTab: React.FC<LyricsTabProps> = ({ song }) => {
     (pasted: string) => {
       const patch =
         pasteTarget === "plain"
-          ? { id: song.id, plainLyrics: pasted }
+          ? { id: song.id, ...lyricsToSave({ plainLyrics: pasted }) }
           : { id: song.id, syncedLyrics: pasted };
 
       updateSongMutation.mutate(patch, {
         onSuccess: () => {
           setIsPasteDialogOpen(false);
-          toast.success("Lyrics pasted successfully");
+          toast.success(PASTED_LYRICS_SAVED);
         },
         onError: (error) => {
           logger.error("Failed to paste lyrics", error);
@@ -391,6 +398,7 @@ export const LyricsTab: React.FC<LyricsTabProps> = ({ song }) => {
       <PasteLyricsDialog
         isOpen={isPasteDialogOpen}
         onClose={() => setIsPasteDialogOpen(false)}
+        timed={pasteTarget === "synced"}
         onLyricsConfirmed={handlePasteConfirmed}
       />
     </>

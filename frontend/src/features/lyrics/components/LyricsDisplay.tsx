@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import type { LyricsResult } from "./LyricsFetchDialog";
 import type { Song } from "@/types/Song";
 import KaraokeLyricsRenderer from "./KaraokeLyricsRenderer";
+import { PASTED_LYRICS_SAVED, lyricsToSave } from "../lyricsToSave";
 import { parseLrcData, attachWordTimestamps } from "@/utils/lrcParser";
 import { useLyricsAlignment } from "@/hooks/api/useLyricsAlignment";
 import { useQueryClient } from "@tanstack/react-query";
@@ -147,8 +148,7 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = memo(
       updateSongMutation.mutate(
         {
           id: songId,
-          plainLyrics: lyricsResult.plainLyrics,
-          syncedLyrics: lyricsResult.syncedLyrics,
+          ...lyricsToSave(lyricsResult),
         },
         {
           onSuccess: () => {
@@ -178,12 +178,12 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = memo(
       updateSongMutation.mutate(
         {
           id: songId,
-          plainLyrics: pastedLyrics,
-          syncedLyrics: undefined, // Clear synced lyrics when pasting plain lyrics
+          ...lyricsToSave({ plainLyrics: pastedLyrics }),
         },
         {
           onSuccess: () => {
             setIsPasteLyricsDialogOpen(false);
+            toast.success(PASTED_LYRICS_SAVED);
           },
           onError: (error) => {
             toast.error(`Failed to save lyrics: ${error.message}`);

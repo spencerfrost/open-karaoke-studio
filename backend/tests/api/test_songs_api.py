@@ -271,6 +271,29 @@ def test_saving_lyrics_marks_them_hand_picked_and_times_them(client):
     assert mock_realign.call_args.args[0].id == song_id
 
 
+def test_replaced_lyrics_stay_among_the_songs_options(client, db):
+    """Lyrics stored before options existed aren't lost when a person pastes others."""
+    from unittest.mock import patch
+
+    from app.db.models import DbSong, LyricsOption
+
+    song_id = client.post(
+        "/api/songs", json={"title": "Humming", "artist": "Nobody"}
+    ).json()["id"]
+    song = db.get(DbSong, song_id)
+    song.synced_lyrics = "[00:01.00]la la la"
+    db.commit()
+
+    with patch("app.jobs.lyrics_dispatch.realign_hand_picked_lyrics"):
+        response = client.patch(
+            f"/api/songs/{song_id}", json={"plainLyrics": "dum dum", "syncedLyrics": ""}
+        )
+
+    assert response.json()["syncedLyrics"] is None
+    kept = db.query(LyricsOption).filter_by(song_id=song_id).all()
+    assert {option.content for option in kept} == {"[00:01.00]la la la", "dum dum"}
+
+
 def test_other_song_edits_dont_mark_lyrics_hand_picked(client):
     from unittest.mock import patch
 

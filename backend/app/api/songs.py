@@ -1314,7 +1314,12 @@ def update_song(
         # Update lyrics columns directly
         lyrics_text_saved = False
         if lyrics_data:
+            from app.services.lyrics_option_service import capture_current_option
+
             db_song = repo.fetch(song_id)
+            if lyrics_data.keys() & {"plainLyrics", "syncedLyrics"}:
+                # The lyrics being replaced stay among the song's options.
+                capture_current_option(db, db_song)
             if "plainLyrics" in lyrics_data:
                 db_song.plain_lyrics = lyrics_data["plainLyrics"] or None
                 db_song.word_synced_lyrics = None
@@ -1332,7 +1337,6 @@ def update_song(
             db.commit()
             if lyrics_text_saved:
                 from app.jobs.lyrics_dispatch import realign_hand_picked_lyrics
-                from app.services.lyrics_option_service import capture_current_option
 
                 # Kept among the song's lyrics options.
                 capture_current_option(db, db_song)

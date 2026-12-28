@@ -266,6 +266,8 @@ def update_song_lyrics(
             status_code=422, detail="Request body required with 'content' field"
         )
     content = body.get("content")
+    # The lyrics being replaced stay among the song's options.
+    capture_current_option(db, song)
     if type == "plain":
         song.plain_lyrics = content or None
     else:
