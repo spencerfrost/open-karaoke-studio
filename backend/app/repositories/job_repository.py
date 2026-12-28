@@ -15,12 +15,10 @@ class JobRepository:
     """Repository class for managing job persistence in the database."""
 
     def __init__(self):
-        from app.db.database import SessionLocal, engine, get_db_session
+        from app.db.database import SessionLocal, get_db_session
 
         self.get_db_session = get_db_session
         self.SessionLocal = SessionLocal
-
-        DbJob.__table__.create(bind=engine, checkfirst=True)
 
     def create(self, job: Job, skip_events: bool = False) -> None:
         """Create or update a job in the database.
