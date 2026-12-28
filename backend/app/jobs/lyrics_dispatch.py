@@ -208,6 +208,50 @@ def alignment_is_still_wanted(song_id: str, task_id: Optional[str]) -> bool:
     return job.task_id is None or job.task_id == task_id
 
 
+# Outcomes of a run that broke, or never got the GPU memory it needed.
+_FAILED_OUTCOMES = {"transcription_failed", "gpu_full", "not_found", "invalid_source"}
+# Outcomes of a run that stepped aside for a newer one.
+_HANDED_OVER = {"superseded", "skipped"}
+
+
+def alignment_run_state(song_id: str, task_id: str) -> dict:
+    """How the alignment run `task_id` for `song_id` is going, or how it ended.
+
+    A finished run's job row is deleted, so its ending comes from its task, kept
+    for a week. `state` is "queued", "working", "done", "failed", or "unknown":
+    taken off the queue, too old to have a task, or between deleting its job row
+    and storing its result. `outcome` is the task's own status, once ended.
+    `taskId` is the run to ask about next: a newer one if it replaced this one.
+    """
+
+    def answer(state: str, outcome: Optional[str] = None, follow: str = task_id):
+        return {"state": state, "outcome": outcome, "taskId": follow}
+
+    run = task_queue.outcome(task_id)
+    if run is not None and run.status == "failed":
+        return answer("failed")
+    if run is not None and run.status == "done":
+        result = run.result if isinstance(run.result, dict) else {}
+        if result.get("song_id") != song_id:
+            return answer("unknown")
+        outcome = result.get("status")
+        if outcome in _FAILED_OUTCOMES or (
+            outcome == "no_result" and result.get("errors")
+        ):
+            return answer("failed", outcome)
+        if outcome not in _HANDED_OVER:
+            return answer("done", outcome)
+
+    job = JobRepository().get_by_id(_get_lyrics_job_id(song_id))
+    if job is None or not job.task_id:
+        return answer("unknown")
+    if job.status == JobStatus.FAILED:
+        return answer("failed", follow=job.task_id)
+    if job.status == JobStatus.PENDING:
+        return answer("queued", follow=job.task_id)
+    return answer("working", follow=job.task_id)
+
+
 def cancel_queued_alignments(
     job_ids: list[str], task_ids: Optional[list[str]] = None
 ) -> int:

@@ -17,11 +17,14 @@ cp .env.example .env    # set JWT_SECRET_KEY, SECRET_KEY, ADMIN_USERNAME, ADMIN_
 cd backend
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements-dev.txt -c requirements.lock
-alembic upgrade head
+python scripts/init_db.py
 cd ../frontend && pnpm install && cd ..
 
 ./scripts/dev-tmux.sh   # API, frontend and worker, one tmux pane each
 ```
+
+On an Apple silicon Mac the `pip install` line can't work: use the `uv pip install` command at the
+top of `backend/requirements-mac.txt`, with `requirements-dev.txt` in place of `requirements.txt`.
 
 On its first start the API creates an admin from `ADMIN_USERNAME` and `ADMIN_PASSWORD` (at least
 8 characters). Sign in with it under **Hosting tonight? Sign in**, then add hosts on

@@ -97,6 +97,7 @@ export default defineConfig(({ mode }) => {
           target: backendUrl,
           changeOrigin: true,
           secure: false,
+          xfwd: true, // Rate limits are per guest, not one for everyone behind this server
         },
         "/ws": {
           target: backendUrl, // FastAPI WebSocket endpoints (same as API)

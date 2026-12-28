@@ -4,21 +4,20 @@
  * Optimized for performance with smooth scrolling and proper accessibility
  */
 
-import { apiFetch } from "@/lib/apiFetch";
 import React, { memo, useState, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Search, FileText, Mic2, Loader2 } from "lucide-react";
 import LyricsFetchDialog from "./LyricsFetchDialog";
 import PasteLyricsDialog from "./PasteLyricsDialog";
 import { useSongs } from "@/hooks/api/useSongs";
-import { getAuthHeaders, useApiMutation } from "@/hooks/api/useApi";
 import { toast } from "sonner";
 import type { LyricsResult } from "./LyricsFetchDialog";
 import type { Song } from "@/types/Song";
 import KaraokeLyricsRenderer from "./KaraokeLyricsRenderer";
+import { PASTED_LYRICS_SAVED, lyricsToSave } from "../lyricsToSave";
+import { useTranscribeLyrics } from "../hooks/useTranscribeLyrics";
 import { parseLrcData, attachWordTimestamps } from "@/utils/lrcParser";
 import { useLyricsAlignment } from "@/hooks/api/useLyricsAlignment";
-import { useQueryClient } from "@tanstack/react-query";
 
 interface InstrumentalStyleConfig {
   showProgressBar?: boolean;
@@ -67,68 +66,14 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = memo(
     const [isLyricsDialogOpen, setIsLyricsDialogOpen] = useState(false);
     const [isPasteLyricsDialogOpen, setIsPasteLyricsDialogOpen] =
       useState(false);
-    const queryClient = useQueryClient();
     const { useUpdateSong } = useSongs();
     const updateSongMutation = useUpdateSong();
 
-    const transcribeLyricsMutation = useApiMutation<
-      { job_id?: string; status?: string },
-      void
-    >("lyrics/songs/transcribe-placeholder/align", "post", {
-      mutationFn: async () => {
-        if (!songId) {
-          throw new Error("Missing song ID");
-        }
-
-        const response = await apiFetch(`/api/lyrics/songs/${songId}/align`, {
-          method: "POST",
-          headers: { ...getAuthHeaders() },
-          credentials: "include",
-        });
-
-        if (!response.ok) {
-          let errorMessage = `Failed to start transcription (${response.status})`;
-          try {
-            const contentType = response.headers.get("Content-Type") || "";
-            if (contentType.includes("application/json")) {
-              const errorData = await response.json();
-              errorMessage =
-                errorData?.detail ||
-                errorData?.error ||
-                errorData?.message ||
-                errorMessage;
-            }
-          } catch {
-            // Keep fallback error message when response parsing fails.
-          }
-          throw new Error(errorMessage);
-        }
-
-        return response.json();
-      },
-      onSuccess: () => {
-        toast.success(
-          "Transcription started. Lyrics will appear when processing completes.",
-        );
-        if (songId) {
-          queryClient.invalidateQueries({ queryKey: ["songs", songId] });
-          queryClient.invalidateQueries({
-            queryKey: ["lyrics", songId, "alignment"],
-          });
-        }
-      },
-      onError: (error) => {
-        toast.error(`Failed to start transcription: ${error.message}`);
-      },
-    });
-
-    const handleTranscribeLyrics = () => {
-      if (!songId) {
-        toast.error("Missing song information");
-        return;
-      }
-      transcribeLyricsMutation.mutate();
-    };
+    const {
+      transcribe,
+      isWorking: isTranscribing,
+      run: lyricsRun,
+    } = useTranscribeLyrics(songId);
 
     const handleLyricsSearch = () => {
       if (!songId || !songTitle || !songArtist) {
@@ -147,8 +92,7 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = memo(
       updateSongMutation.mutate(
         {
           id: songId,
-          plainLyrics: lyricsResult.plainLyrics,
-          syncedLyrics: lyricsResult.syncedLyrics,
+          ...lyricsToSave(lyricsResult),
         },
         {
           onSuccess: () => {
@@ -178,12 +122,12 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = memo(
       updateSongMutation.mutate(
         {
           id: songId,
-          plainLyrics: pastedLyrics,
-          syncedLyrics: undefined, // Clear synced lyrics when pasting plain lyrics
+          ...lyricsToSave({ plainLyrics: pastedLyrics }),
         },
         {
           onSuccess: () => {
             setIsPasteLyricsDialogOpen(false);
+            toast.success(PASTED_LYRICS_SAVED);
           },
           onError: (error) => {
             toast.error(`Failed to save lyrics: ${error.message}`);
@@ -255,18 +199,26 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = memo(
               </div>
               {songId && (
                 <Button
-                  onClick={handleTranscribeLyrics}
+                  onClick={transcribe}
                   variant="outline"
                   size="sm"
-                  disabled={transcribeLyricsMutation.isPending}
+                  disabled={isTranscribing}
                 >
-                  {transcribeLyricsMutation.isPending ? (
+                  {isTranscribing ? (
                     <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                   ) : (
                     <Mic2 className="w-4 h-4 mr-2" />
                   )}
                   Transcribe Lyrics
                 </Button>
+              )}
+              {lyricsRun?.message && (
+                <p
+                  className={`mt-4 max-w-md text-base ${lyricsRun.phase === "failed" ? "text-destructive" : "text-foreground-dim"}`}
+                  role={lyricsRun.phase === "failed" ? "alert" : "status"}
+                >
+                  {lyricsRun.message}
+                </p>
               )}
             </div>
           </div>
@@ -348,13 +300,13 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = memo(
                 )}
                 {songId && (
                   <Button
-                    onClick={handleTranscribeLyrics}
+                    onClick={transcribe}
                     variant="outline"
                     size="sm"
                     className="mt-2"
-                    disabled={transcribeLyricsMutation.isPending}
+                    disabled={isTranscribing}
                   >
-                    {transcribeLyricsMutation.isPending ? (
+                    {isTranscribing ? (
                       <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                     ) : (
                       <Mic2 className="w-4 h-4 mr-2" />
@@ -363,6 +315,14 @@ const LyricsDisplay: React.FC<LyricsDisplayProps> = memo(
                   </Button>
                 )}
               </div>
+            )}
+            {lyricsRun?.message && (
+              <p
+                className={`mt-4 max-w-md text-base ${lyricsRun.phase === "failed" ? "text-destructive" : "text-foreground-dim"}`}
+                role={lyricsRun.phase === "failed" ? "alert" : "status"}
+              >
+                {lyricsRun.message}
+              </p>
             )}
           </div>
         )}

@@ -39,6 +39,14 @@ export interface components {
             language: string | null;
             message: string;
         };
+        AlignmentRunResponse: {
+            /** @enum {string} */
+            state: "queued" | "working" | "done" | "failed" | "unknown";
+            /** @description The task's own status, once it ended. */
+            outcome: string | null;
+            /** @description The run to ask about next: a newer one if it replaced this one. */
+            taskId: string;
+        };
         AllPerformancesResponse: {
             items: components["schemas"]["PerformanceHistoryItem"][];
         };
@@ -2604,6 +2612,7 @@ export type AcoustIdCounts = components['schemas']['AcoustIdCounts'];
 export type AcoustIdSuggestion = components['schemas']['AcoustIdSuggestion'];
 export type AdminOverviewResponse = components['schemas']['AdminOverviewResponse'];
 export type AlignmentQueuedResponse = components['schemas']['AlignmentQueuedResponse'];
+export type AlignmentRunResponse = components['schemas']['AlignmentRunResponse'];
 export type AllPerformancesResponse = components['schemas']['AllPerformancesResponse'];
 export type AnalysisAppliedResponse = components['schemas']['AnalysisAppliedResponse'];
 export type AnalysisResult = components['schemas']['AnalysisResult'];

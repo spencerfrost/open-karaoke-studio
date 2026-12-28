@@ -18,6 +18,10 @@ import {
   type LyricsReportKind,
 } from "@/hooks/api/useLyricsReports";
 import { applyOffsetToLrc } from "@/utils/lrcUtils";
+import {
+  PASTED_LYRICS_SAVED,
+  lyricsToSave,
+} from "@/features/lyrics/lyricsToSave";
 import type { LyricsResult } from "@/features/lyrics/components/LyricsFetchDialog";
 import type { Song } from "@/types/Song";
 
@@ -112,8 +116,7 @@ export const useLyricsFixes = () => {
       updateSongMutation.mutate(
         {
           id: songId,
-          plainLyrics: lyricsResult.plainLyrics,
-          syncedLyrics: lyricsResult.syncedLyrics,
+          ...lyricsToSave(lyricsResult),
         },
         {
           onSuccess: () => onSaved?.(),
@@ -136,11 +139,13 @@ export const useLyricsFixes = () => {
       updateSongMutation.mutate(
         {
           id: songId,
-          plainLyrics: pastedLyrics,
-          syncedLyrics: undefined, // Clear synced lyrics when pasting plain lyrics
+          ...lyricsToSave({ plainLyrics: pastedLyrics }),
         },
         {
-          onSuccess: () => onSaved?.(),
+          onSuccess: () => {
+            toast.success(PASTED_LYRICS_SAVED);
+            onSaved?.();
+          },
           onError: (error) => {
             toast.error(`Failed to save lyrics: ${error.message}`);
           },

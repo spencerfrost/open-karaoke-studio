@@ -1042,7 +1042,7 @@ why it's still waiting.
   - `backing_vocals.mp3` - Cleaned backing vocals
   - `instrumental.mp3` - Pure instrumental
 - **GPU Acceleration:**
-  - Automatically uses CUDA if available
+  - Automatically uses CUDA, or an Apple silicon Mac's GPU for separation, if available
   - Falls back to CPU processing
   - GPU memory is released after 30 minutes with no work
 

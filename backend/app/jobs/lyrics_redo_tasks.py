@@ -235,7 +235,10 @@ def redo_lyrics(song_id: str, *, on_start=lambda: None) -> str:
     """Transcribe the song again and save the result. Returns the outcome (MESSAGES)."""
     from app.db.database import get_db_session
     from app.repositories.song_repository import SongRepository
-    from app.services.lyrics_transcription import transcribe_lyrics_from_vocals
+    from app.services.lyrics_transcription import (
+        TranscriptionFailedError,
+        transcribe_lyrics_from_vocals,
+    )
 
     from .lrc_offset_tasks import _vocals
     from .lyrics_tasks import _resolve_song_language
@@ -257,9 +260,13 @@ def redo_lyrics(song_id: str, *, on_start=lambda: None) -> str:
         lyrics=lyrics or "lyrics",
         vocals_path=vocals,
     )
-    transcription: Any = transcribe_lyrics_from_vocals(
-        vocals_path=vocals, language=language
-    )
+    try:
+        transcription: Any = transcribe_lyrics_from_vocals(
+            vocals_path=vocals, language=language
+        )
+    except TranscriptionFailedError:
+        # Logged where it broke. The old lyrics stay.
+        return "failed"
     if not transcription or not str(transcription.get("plain_lyrics") or "").strip():
         return "failed"
     lrc, payload = _transcript_to_store(song_id, transcription)

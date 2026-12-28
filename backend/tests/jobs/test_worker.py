@@ -31,11 +31,12 @@ def _wait_for(condition, what, seconds=60):
 
 
 def _is_alive(pid):
-    try:
-        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
-            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except FileNotFoundError:
-        return False
+    # ps, not /proc, which a Mac doesn't have
+    ps = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    )
+    state = ps.stdout.strip()
+    return bool(state) and not state.startswith("Z")
 
 
 @pytest.fixture

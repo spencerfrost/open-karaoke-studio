@@ -16,6 +16,8 @@ export interface PasteLyricsDialogProps {
   isOpen: boolean;
   /** Function to close the dialog */
   onClose: () => void;
+  /** Asks for timed (LRC) lyrics instead of plain words */
+  timed?: boolean;
   /** Callback when lyrics are confirmed */
   onLyricsConfirmed: (lyrics: string) => void;
 }
@@ -23,6 +25,7 @@ export interface PasteLyricsDialogProps {
 export const PasteLyricsDialog: React.FC<PasteLyricsDialogProps> = ({
   isOpen,
   onClose,
+  timed = false,
   onLyricsConfirmed,
 }) => {
   const [lyrics, setLyrics] = useState("");
@@ -52,8 +55,9 @@ export const PasteLyricsDialog: React.FC<PasteLyricsDialogProps> = ({
         <DialogHeader>
           <DialogTitle>Paste Lyrics</DialogTitle>
           <DialogDescription>
-            Paste plain text lyrics for this song. These will be saved as
-            unsynced lyrics.
+            {timed
+              ? "Paste lyrics with a time on each line, like [00:12.34]."
+              : "Paste the words, one line for each line that's sung. Once saved, they're timed to the singing on their own."}
           </DialogDescription>
         </DialogHeader>
 
@@ -71,9 +75,6 @@ export const PasteLyricsDialog: React.FC<PasteLyricsDialogProps> = ({
               autoFocus
             />
           </div>
-          <p className="text-xs text-muted-foreground">
-            Tip: For synced lyrics, use the "Search for Lyrics" feature instead.
-          </p>
         </div>
 
         <DialogFooter>

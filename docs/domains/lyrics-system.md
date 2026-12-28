@@ -473,6 +473,8 @@ The rules behind those boxes:
   words in the window between its LRC timestamp and the next one
   ([lyrics_alignment.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_alignment.py) `_lrc_lines_to_segments`).
   Plain lyrics have no windows, so plain is never force-aligned.
+  WhisperX 3.8 or later is required: earlier versions gave every line's first word the line's own
+  timestamp instead of the time it's sung.
 - **Re-timing** (`_retime_from_asr` + [lyrics_retiming.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_retiming.py))
   runs Whisper ASR on the vocals, pairs its words with the candidate's words (longest common
   subsequence), and treats lines where ≥2 words were clearly heard as anchors. Anchors cut the
@@ -562,6 +564,23 @@ less, but lets an out-of-memory error through. `is_cuda_out_of_memory`
 and retries after 1, 5, then 15 minutes, on the queue it came from. Nothing is stored and the run
 doesn't fall back to transcribing. After the last wait the job fails with "the GPU stayed full"
 and the song keeps the lyrics it had.
+
+### Transcription that breaks
+
+`transcribe_lyrics_from_vocals` returns `None` when it heard no words and raises
+`TranscriptionFailedError` when it broke (a model that won't load, say). For a song with no
+lyrics, the first ends the job as completed ("No lyrics found, and no words heard in the
+singing"). The second fails it, with the cause as its error, and leaves `word_timing_version`
+behind so the song is tried again. Timing existing lyrics treats both alike: the song keeps its
+lyrics, untimed.
+
+Nothing is pushed when a run ends and its job row is deleted, so a page that started one asks
+`GET /api/lyrics/songs/{id}/align/{task_id}`: `queued` or `working` from the job row, then `done`
+or `failed` from the result kept on its task. If a newer run replaced it, the answer's `taskId` is the
+one to ask about next. On the player's empty state,
+[useTranscribeLyrics.ts](https://github.com/spencerfrost/open-karaoke-studio/blob/master/frontend/src/features/lyrics/hooks/useTranscribeLyrics.ts)
+polls that: the button stays busy until the run ends, and the line under it says that it's
+working, that no words were heard, or that it failed.
 
 ### Any other crash
 
@@ -1087,19 +1106,6 @@ and [PasteLyricsDialog.tsx](https://github.com/spencerfrost/open-karaoke-studio/
 ## Known debt
 
 The three layers are bolted together, and this section shows the mess as it is.
-
-### Bug: pasting plain lyrics doesn't clear synced lyrics
-
-`LyricsControlsCard`, `LyricsFixButtons` and `LyricsDisplay` all paste with
-`{ plainLyrics: pasted, syncedLyrics: undefined }` and a comment saying this clears the synced
-lyrics. It doesn't. `JSON.stringify` drops `undefined` keys, and the PATCH handler uses
-`model_dump(exclude_unset=True)`, so `synced_lyrics` is never touched. On a song that already has
-synced lyrics, the pasted text is saved and the old synced text keeps showing, because synced wins
-the display. The re-alignment queued by the save then aligns the old synced text (`db:synced` is
-the first candidate), and the hand-picked flag now protects it. The same happens when **Search &
-replace** picks a plain-only result. `LyricsDisplay` only offers paste when the song has no lyrics
-at all, so it is unaffected. The other two are affected. Found by reading the code. It has not
-been reproduced in the app.
 
 ### Timing from the recording packs lines together where no line was heard
 

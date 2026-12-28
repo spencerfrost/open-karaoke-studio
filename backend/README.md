@@ -50,6 +50,7 @@ backend/
 ├── requirements-ml.txt     # Heavy ML stack (own Docker layer)
 ├── requirements.txt        # Runtime dependencies (includes the ML file)
 ├── requirements-dev.txt    # Runtime + test and lint tools
+├── requirements-mac.txt    # What an Apple silicon Mac needs instead (scripts/mac.sh)
 └── requirements.lock       # The exact version of every package
 ```
 

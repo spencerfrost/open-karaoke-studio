@@ -88,6 +88,9 @@ docker compose up -d
 
 Open `http://<server-ip>:5192` and sign in under **Hosting tonight? Sign in**.
 
+On an Apple silicon Mac, use `./scripts/mac.sh` instead of Docker, which can't reach the Mac's GPU
+(see [On a Mac](docs/self-hosting.md#on-a-mac)).
+
 The [self-hosting guide](docs/self-hosting.md) covers what to put in `.env`, using an NVIDIA GPU,
 ports, backups and updating.
 

@@ -53,6 +53,9 @@ backend/karaoke.db*
 # Karaoke library (large files)
 karaoke_library/
 
+# scripts/mac.sh (database, models and logs)
+mac-data/
+
 # Documentation
 docs/
 

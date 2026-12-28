@@ -75,7 +75,7 @@ def create_audio_progress_mapper(
 
 # --- Helper Functions ---
 def select_device_and_log(status_callback: Callable[[str], None]) -> str:
-    """Selects CUDA or CPU, logs and reports status, and returns device string."""
+    """Selects CUDA, a Mac's GPU (MPS) or CPU, reports status, and returns device string."""
     use_cuda = torch.cuda.is_available()
     if use_cuda:
         try:
@@ -87,6 +87,9 @@ def select_device_and_log(status_callback: Callable[[str], None]) -> str:
             os.environ["CUDA_VISIBLE_DEVICES"] = ""
             return "cpu"
         return "cuda"
+    elif torch.backends.mps.is_available():
+        status_callback("Using the Mac's GPU (MPS).")
+        return "mps"
     else:
         status_callback("Looking for CUDA: No GPU detected. Using CPU for processing.")
         return "cpu"

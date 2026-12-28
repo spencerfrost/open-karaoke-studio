@@ -24,6 +24,7 @@ from app.api.dependencies import (
 from app.db.models import DbSong, KaraokeQueueItem, LyricsLineFix, User
 from app.exceptions import ServiceError
 from app.jobs.lyrics_dispatch import (
+    alignment_run_state,
     enqueue_lyrics_redo,
     enqueue_song_alignment,
     realign_hand_picked_lyrics,
@@ -38,6 +39,7 @@ from app.repositories.lyrics_report_repository import LyricsReportRepository
 from app.repositories.song_repository import SongRepository
 from app.schemas.lyrics import (
     AlignmentQueuedResponse,
+    AlignmentRunResponse,
     AnalysisAppliedResponse,
     BatchAlignStatusResponse,
     LineFixSavedResponse,
@@ -266,6 +268,8 @@ def update_song_lyrics(
             status_code=422, detail="Request body required with 'content' field"
         )
     content = body.get("content")
+    # The lyrics being replaced stay among the song's options.
+    capture_current_option(db, song)
     if type == "plain":
         song.plain_lyrics = content or None
     else:
@@ -508,6 +512,16 @@ def align_song_lyrics(
         source=source,
         language=language,
     )
+
+
+@router.get(
+    "/songs/{song_id}/align/{task_id}",
+    response_model=AlignmentRunResponse,
+    dependencies=[Depends(require_host_or_session_member)],
+)
+def get_alignment_run(song_id: str, task_id: str):
+    """How a run started by the align endpoints is going, or how it ended."""
+    return alignment_run_state(song_id, task_id)
 
 
 @router.post(

@@ -9,7 +9,7 @@ done
 
 echo "PostgreSQL started"
 
-# Run alembic migrations, unless the database is ahead of this code: a rollback
+# Build an empty database or run the alembic migrations, unless the database is ahead of this code: a rollback
 # to an older image after a newer one migrated. Upgrading would fail on the
 # revision this image doesn't know, so start on the newer schema instead.
 set +e
@@ -19,7 +19,7 @@ set -e
 case $revision_check in
   0)
     echo "Running database migrations..."
-    alembic upgrade head
+    python scripts/init_db.py
     echo "Migrations complete"
     ;;
   3)

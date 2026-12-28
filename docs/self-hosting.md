@@ -59,6 +59,40 @@ Run `docker compose up -d` again to recreate the worker with the GPU, then check
 docker compose exec worker python -c "import torch; print(torch.cuda.is_available())"
 ```
 
+## On a Mac
+
+Docker on a Mac can't use the Mac's GPU, so `scripts/mac.sh` runs the same stack without it. It
+needs an Apple silicon Mac (M1 or newer) and [Homebrew](https://brew.sh). It was tested on an M5 Pro
+with macOS 27.0.1.
+
+Clone the project and fill in `.env` as in [Install](#install), then:
+
+```bash
+./scripts/mac.sh          # install, update the database and start
+./scripts/mac.sh down     # stop
+./scripts/mac.sh logs -f  # follow the logs
+./scripts/mac.sh backup   # dump the database to backups/
+```
+
+What it installs, and where:
+
+| What | Where |
+|------|-------|
+| `uv`, `node`, `pnpm`, `ffmpeg` and `postgresql@15` | Homebrew. It lists what's missing and asks before installing. A Postgres 16, 17 or 18 that's already there is used instead of 15 |
+| Python 3.13 | uv's folder in your home (`~/.local/share/uv`) |
+| Python and web packages | `backend/venv`, `frontend/node_modules` |
+| Database, AI models and logs | `mac-data/`; the app's detailed logs are in `backend/logs/` |
+| Songs | `karaoke_library/`, or `LIBRARY_DIR` from `.env` |
+
+- The ports are Docker's, except that the API and database only answer on the Mac itself. If one is
+  taken, set `WEB_PORT`, `API_PORT` or `DB_PORT` in `.env`.
+- Separation uses the Mac's GPU, one song at a time. Lyrics are transcribed and timed on the CPU.
+- The first song also downloads the AI models (a few GB).
+- Nothing starts at login, so run the script again after restarting the Mac. The Mac has to stay
+  awake while you use the app.
+- To update, run `git pull`, then `./scripts/mac.sh restart`.
+- Back up `mac-data/postgres` with the app stopped, or use `backup`, along with the songs.
+
 ## Using it
 
 1. Search for a song and add it. It downloads and separates in the background, with progress

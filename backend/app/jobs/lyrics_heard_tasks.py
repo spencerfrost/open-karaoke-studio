@@ -353,7 +353,10 @@ def check_lyrics_heard(
     from app.services.lyrics_offset import SweepInterrupted
     from app.services.lyrics_option_service import parse_alignment
     from app.services.lyrics_retiming import lyrics_words_key
-    from app.services.lyrics_transcription import transcribe_lyrics_from_vocals
+    from app.services.lyrics_transcription import (
+        TranscriptionFailedError,
+        transcribe_lyrics_from_vocals,
+    )
 
     from .lyrics_dispatch import alignment_is_in_flight
     from .lyrics_tasks import LyricsChangedDuringRun, _load_song_lyrics_state
@@ -394,13 +397,16 @@ def check_lyrics_heard(
         return finish("cant_tell")
     if words is None:
         between()
-        transcription = _retrying_full_gpu(
-            song_id,
-            lambda: transcribe_lyrics_from_vocals(
-                vocals_path=vocals, language=language
-            ),
-            gpu_retries,
-        )
+        try:
+            transcription = _retrying_full_gpu(
+                song_id,
+                lambda: transcribe_lyrics_from_vocals(
+                    vocals_path=vocals, language=language
+                ),
+                gpu_retries,
+            )
+        except TranscriptionFailedError:
+            return "error"
         if not transcription:
             return "error"
         words = [

@@ -13,6 +13,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { lyricsToSave } from "@/features/lyrics/lyricsToSave";
 import { useApiMutation } from "@/hooks/api/useApi";
 import { useSongs } from "@/hooks/api/useSongs";
 import {
@@ -249,7 +250,7 @@ export const LyricsFixButtons: React.FC<{
     close: () => void,
   ) =>
     updateSong.mutate(
-      { id: song.id, ...lyrics },
+      { id: song.id, ...lyricsToSave(lyrics) },
       {
         onSuccess: () => {
           close();
@@ -289,9 +290,7 @@ export const LyricsFixButtons: React.FC<{
         isOpen={isPasteOpen}
         onClose={() => setIsPasteOpen(false)}
         onLyricsConfirmed={(pasted: string) =>
-          save({ plainLyrics: pasted, syncedLyrics: undefined }, () =>
-            setIsPasteOpen(false),
-          )
+          save({ plainLyrics: pasted }, () => setIsPasteOpen(false))
         }
       />
     </>

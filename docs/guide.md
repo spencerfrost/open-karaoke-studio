@@ -142,7 +142,7 @@ real addresses, see [Self-Hosting](/self-hosting).
 ```bash
 cd backend
 source venv/bin/activate
-alembic upgrade head
+python scripts/init_db.py
 ```
 
 **For PostgreSQL (production):**
@@ -150,10 +150,10 @@ alembic upgrade head
 # Create database
 createdb karaoke
 
-# Run migrations
+# Build the tables. Later, this or `alembic upgrade head` brings them up to date
 cd backend
 source venv/bin/activate
-alembic upgrade head
+python scripts/init_db.py
 ```
 
 ### 5. Start Services
@@ -424,7 +424,7 @@ alembic upgrade head
 
 # Or create fresh database
 rm karaoke.db
-alembic upgrade head
+python scripts/init_db.py
 ```
 
 ### Performance Issues

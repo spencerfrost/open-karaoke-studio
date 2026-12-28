@@ -65,7 +65,9 @@ def load_separator(
 
 
 def release_gpu_memory() -> None:
-    """Return cached CUDA memory once the caller has dropped its model references."""
+    """Return cached GPU memory once the caller has dropped its model references."""
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+    elif torch.backends.mps.is_available():
+        torch.mps.empty_cache()

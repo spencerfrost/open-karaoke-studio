@@ -12,7 +12,11 @@ import torch
 
 # Mock the imports that might not be available during testing
 try:
-    from app.services.audio import StopProcessingError, separate_audio
+    from app.services.audio import (
+        StopProcessingError,
+        select_device_and_log,
+        separate_audio,
+    )
 except ImportError:
     # Create mock functions for testing when app isn't available
     def separate_audio(*args, **kwargs):
@@ -86,7 +90,11 @@ class TestAudioService:
     @patch("app.services.audio.Separator")
     def test_separate_audio_cpu_only(self, mock_separator):
         """Test audio separation with CPU only"""
-        with patch("app.services.audio.torch.cuda.is_available", return_value=False):
+        with patch(
+            "app.services.audio.torch.cuda.is_available", return_value=False
+        ), patch(
+            "app.services.audio.torch.backends.mps.is_available", return_value=False
+        ):
             mock_separator_instance = Mock()
             mock_separator_instance.separate_audio_file.return_value = {
                 "vocals": torch.zeros(1, 100),
@@ -104,6 +112,16 @@ class TestAudioService:
                 calls = status_callback.call_args_list
                 cpu_message_found = any("CPU" in str(call) for call in calls)
                 assert cpu_message_found
+
+    @pytest.mark.parametrize(
+        "cuda, mps, device",
+        [(True, False, "cuda"), (False, True, "mps"), (False, False, "cpu")],
+    )
+    def test_the_gpu_is_used_when_there_is_one(self, cuda, mps, device):
+        with patch("app.services.audio.torch") as mock_torch:
+            mock_torch.cuda.is_available.return_value = cuda
+            mock_torch.backends.mps.is_available.return_value = mps
+            assert select_device_and_log(Mock()) == device
 
     def test_separate_audio_stop_processing(self):
         """Test that audio separation can be stopped"""

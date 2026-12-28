@@ -98,6 +98,9 @@ docs/discussions/
 **/spaces--*/
 case-study.json
 
-# Database dumps from scripts/docker-prod.sh backup
+# The database, models and logs of scripts/mac.sh
+/mac-data/
+
+# Database dumps from scripts/docker-prod.sh and scripts/mac.sh backup
 backups/
 portfolio-shots/
