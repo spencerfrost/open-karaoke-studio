@@ -473,6 +473,8 @@ The rules behind those boxes:
   words in the window between its LRC timestamp and the next one
   ([lyrics_alignment.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_alignment.py) `_lrc_lines_to_segments`).
   Plain lyrics have no windows, so plain is never force-aligned.
+  WhisperX 3.8 or later is required: earlier versions gave every line's first word the line's own
+  timestamp instead of the time it's sung.
 - **Re-timing** (`_retime_from_asr` + [lyrics_retiming.py](https://github.com/spencerfrost/open-karaoke-studio/blob/master/backend/app/services/lyrics_retiming.py))
   runs Whisper ASR on the vocals, pairs its words with the candidate's words (longest common
   subsequence), and treats lines where ≥2 words were clearly heard as anchors. Anchors cut the

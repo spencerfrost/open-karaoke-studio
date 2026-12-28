@@ -9,7 +9,9 @@ soundfile
 librosa
 # The fork below has updated torchaudio requirements to work with newer versions
 demucs @ git+https://github.com/spencerfrost/demucs.git@2a77a36fd67e9be03f54441a01ab15e3e323b2bc
-whisperx
+# Before 3.8, each line's first word always started at the line's own timestamp, and
+# transcription doesn't load with torchaudio 2.9+. Without a floor, pip can settle on those.
+whisperx>=3.8.6
 # faster-whisper 1.2.1 opens audio with av.open(metadata_errors=...), which av 19 removed
 av>=11,<19
 qwen-asr
